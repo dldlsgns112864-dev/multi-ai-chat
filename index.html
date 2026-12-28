@@ -1527,20 +1527,21 @@ function buildGeminiPickerList() {
   const q = pickerSearch.trim().toLowerCase();
   const models = getActiveGeminiModels();
   let items;
+  const keepRecommendedOrder = pickerFilter !== "all" && !q;
   if (pickerFilter === "all") {
     items = models.slice();
   } else {
     items = q ? models.slice() : getRecommendedGeminiModels(models);
   }
-  items.sort(sortGeminiModels);
+  if (!keepRecommendedOrder) items.sort(sortGeminiModels);
 
   if (q) {
     items = items.filter(m => (m.id + " " + m.name + " " + (m.description || "")).toLowerCase().indexOf(q) !== -1);
     if (pickerFilter === "recommended") {
-      const recIds = new Set(getRecommendedGeminiModels(models).map(m => m.id));
+      const recOrder = new Map(getRecommendedGeminiModels(models).map((m, i) => [m.id, i]));
       items.sort((a, b) => {
-        const ra = recIds.has(a.id) ? 0 : 1;
-        const rb = recIds.has(b.id) ? 0 : 1;
+        const ra = recOrder.has(a.id) ? recOrder.get(a.id) : 9999;
+        const rb = recOrder.has(b.id) ? recOrder.get(b.id) : 9999;
         if (ra !== rb) return ra - rb;
         return sortGeminiModels(a, b);
       });
@@ -1646,7 +1647,7 @@ async function loadGeminiModels(force) {
       if (!res.ok) {
         const apiMsg = json && json.error && json.error.message ? String(json.error.message) : "";
         if (res.status === 400 || res.status === 401 || res.status === 403) {
-          throw new Error(apiMsg ? `API 키를 확인하세요 (${apiMsg})` : `API 키를 확인하세요 (HTTP ${res.status})`);
+          throw new Error(apiMsg ? `API 키가 유효하지 않습니다: ${apiMsg}` : `API 키가 유효하지 않습니다 (HTTP ${res.status})`);
         }
         throw new Error(apiMsg || `HTTP ${res.status}`);
       }
