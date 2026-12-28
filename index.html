@@ -448,7 +448,7 @@ function updateHeaderStatus() {
   }
   const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
   let text = "실시간 AI API 연결 모드";
-  if (key && creditsCache) {
+  if (key && creditsCache && creditsCache.key === key && !creditsCache.demo) {
     if (creditsCache.credits) {
       text = `실시간 연결 · 잔액 ${formatUsd(creditsCache.credits.remaining, 2)}`;
     } else if (creditsCache.keyInfo && creditsCache.keyInfo.usage_daily != null) {
@@ -462,16 +462,28 @@ function renderHeader() {
   updateHeaderStatus();
 }
 
+function getModalCreditsContext() {
+  const keyEl = document.getElementById("openrouter-key");
+  const demoEl = document.getElementById("demo-toggle");
+  return {
+    key: (keyEl ? keyEl.value : (state.keys && state.keys.openrouter ? state.keys.openrouter : "")).trim(),
+    demo: demoEl ? demoEl.checked : state.demo
+  };
+}
+
 function renderCreditsInfo() {
   const infoEl = document.getElementById("credits-info");
   if (!infoEl) return;
-  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
-  if (!key || state.demo) {
+  const ctx = modalBackdrop.classList.contains("open") ? getModalCreditsContext() : {
+    key: (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim(),
+    demo: state.demo
+  };
+  if (!ctx.key || ctx.demo) {
     infoEl.innerHTML = '<div class="note">OpenRouter API 키를 입력하고 데모 모드를 끄면 크레딧/사용량을 조회할 수 있습니다.</div>';
     return;
   }
   const info = creditsCache;
-  if (!info) {
+  if (!info || info.key !== ctx.key || info.demo !== ctx.demo) {
     infoEl.innerHTML = '<div class="note">‘잔액 조회’ 버튼을 눌러 OpenRouter 크레딧/사용량을 확인해 보세요.</div>';
     return;
   }
@@ -502,11 +514,16 @@ function renderCreditsInfo() {
   infoEl.innerHTML = lines.join("");
 }
 
-async function fetchOpenRouterCredits(showStatus) {
+async function fetchOpenRouterCredits(showStatus, ctx) {
   const infoEl = document.getElementById("credits-info");
-  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
-  if (!key || state.demo) {
-    creditsCache = null;
+  const context = ctx || {
+    key: (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim(),
+    demo: state.demo
+  };
+  const key = String(context.key || "").trim();
+  const demo = !!context.demo;
+  if (!key || demo) {
+    if (!ctx) creditsCache = null;
     updateHeaderStatus();
     if (showStatus && infoEl) renderCreditsInfo();
     return null;
@@ -561,7 +578,7 @@ async function fetchOpenRouterCredits(showStatus) {
     if (!errorMessage) errorMessage = "네트워크 오류로 사용량을 불러오지 못했습니다.";
   }
 
-  creditsCache = { credits, creditsForbidden, keyInfo, errorMessage, updatedAt: Date.now() };
+  creditsCache = { credits, creditsForbidden, keyInfo, errorMessage, updatedAt: Date.now(), key, demo };
   updateHeaderStatus();
   if (infoEl && (showStatus || modalBackdrop.classList.contains("open"))) renderCreditsInfo();
   return creditsCache;
@@ -1158,7 +1175,7 @@ document.getElementById("settings-btn").onclick = () => {
 };
 
 document.getElementById("refresh-credits-btn").onclick = () => {
-  fetchOpenRouterCredits(true);
+  fetchOpenRouterCredits(true, getModalCreditsContext());
 };
 
 document.getElementById("close-modal").onclick = () => modalBackdrop.classList.remove("open");
