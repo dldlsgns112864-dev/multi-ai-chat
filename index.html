@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#0f1115" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="./icon.svg" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
+<title>멀티 AI 단톡방</title>
+<style>
+:root {
+--bg: #0f1115;
+--surface: #181b22;
+--surface-2: #222631;
+--border: #2e3342;
+--text: #f3f4f6;
+--text-muted: #9ca3af;
+--accent: #3b82f6;
+--accent-hover: #2563eb;
+--user-bubble: #3b82f6;
+--ai-bubble: #1e222b;
+--danger: #ef4444;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body {
+height: 100%;
+background: var(--bg);
+color: var(--text);
+font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+overflow: hidden;
+}
+#app {
+display: flex;
+flex-direction: column;
+height: 100dvh;
+max-width: 640px;
+margin: 0 auto;
+background: var(--bg);
+position: relative;
+}
+header {
+display: flex;
+align-items: center;
+justify-content: space-between;
+padding: 12px 14px;
+background: var(--surface);
+border-bottom: 1px solid var(--border);
+flex-shrink: 0;
+}
+.header-left { display: flex; align-items: center; gap: 10px; }
+.app-icon {
+width: 36px; height: 36px; border-radius: 10px;
+background: linear-gradient(135deg, #6366f1, #3b82f6);
+display: flex; align-items: center; justify-content: center;
+font-weight: 800; font-size: 13px; color: #fff;
+}
+.title-wrap h1 { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.badge {
+font-size: 11px; font-weight: 600; color: #93c5fd;
+background: rgba(59, 130, 246, 0.15); padding: 2px 6px; border-radius: 999px;
+}
+.subtitle { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.header-actions { display: flex; gap: 6px; }
+.icon-btn {
+width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border);
+background: var(--surface-2); color: var(--text); font-size: 15px;
+display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.icon-btn:active { transform: scale(0.95); }
+
+#chat-box {
+flex: 1;
+overflow-y: auto;
+padding: 14px 12px;
+display: flex;
+flex-direction: column;
+gap: 12px;
+scroll-behavior: smooth;
+}
+.msg { display: flex; gap: 8px; max-width: 90%; }
+.msg.user { align-self: flex-end; flex-direction: row-reverse; }
+.msg.ai { align-self: flex-start; }
+.msg.system { align-self: center; max-width: 92%; }
+.avatar {
+width: 34px; height: 34px; border-radius: 12px; flex-shrink: 0;
+display: flex; align-items: center; justify-content: center; font-size: 17px;
+background: var(--surface-2); border: 1px solid var(--border);
+}
+.msg-content { display: flex; flex-direction: column; gap: 4px; }
+.sender { font-size: 12px; font-weight: 600; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+.model-tag { font-size: 10px; color: #60a5fa; background: rgba(59,130,246,0.12); padding: 1px 5px; border-radius: 6px; }
+.bubble {
+padding: 10px 13px;
+border-radius: 16px;
+font-size: 14px;
+line-height: 1.5;
+white-space: pre-wrap;
+word-break: break-word;
+}
+.msg.user .bubble {
+background: var(--user-bubble); color: #fff; border-top-right-radius: 4px;
+}
+.msg.ai .bubble {
+background: var(--ai-bubble); color: var(--text); border: 1px solid var(--border); border-top-left-radius: 4px;
+}
+.msg.system .bubble {
+background: rgba(255,255,255,0.05); color: var(--text-muted); font-size: 12px;
+padding: 6px 12px; border-radius: 999px; text-align: center;
+}
+.typing { font-size: 12px; color: var(--text-muted); padding: 4px 10px; font-style: italic; }
+
+.quick-bar {
+display: flex; gap: 6px; padding: 8px 12px 4px;
+overflow-x: auto; flex-shrink: 0; scrollbar-width: none;
+}
+.quick-bar::-webkit-scrollbar { display: none; }
+.chip {
+border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+font-size: 12px; padding: 5px 10px; border-radius: 999px; white-space: nowrap; cursor: pointer;
+}
+.chip.round { border-color: #3b82f6; color: #93c5fd; background: rgba(59,130,246,0.12); }
+
+footer {
+display: flex; gap: 8px; padding: 8px 12px 14px;
+background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0;
+}
+#user-input {
+flex: 1; background: var(--surface-2); border: 1px solid var(--border);
+color: var(--text); border-radius: 20px; padding: 10px 14px; font-size: 14px;
+outline: none; resize: none; max-height: 100px;
+}
+#send-btn {
+background: var(--accent); color: #fff; border: none; border-radius: 20px;
+padding: 0 18px; font-weight: 700; font-size: 14px; cursor: pointer; flex-shrink: 0;
+}
+#send-btn:disabled { opacity: 0.45; }
+
+/* Modal */
+.modal-backdrop {
+position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+display: none; align-items: flex-end; justify-content: center; z-index: 100;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+width: 100%; max-width: 640px; max-height: 85dvh;
+background: var(--surface); border-top-left-radius: 20px; border-top-right-radius: 20px;
+border-top: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden;
+}
+.modal-header {
+display: flex; justify-content: space-between; align-items: center;
+padding: 14px 16px; border-bottom: 1px solid var(--border);
+}
+.modal-header h2 { font-size: 16px; font-weight: 700; }
+.modal-body { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.field label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+.field input, .field select, .field textarea {
+width: 100%; background: var(--surface-2); border: 1px solid var(--border);
+color: var(--text); border-radius: 10px; padding: 9px 11px; font-size: 13px; outline: none;
+}
+.toggle-row {
+display: flex; justify-content: space-between; align-items: center;
+background: var(--surface-2); padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+}
+.save-btn {
+width: 100%; background: var(--accent); color: #fff; border: none;
+padding: 12px; border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.member-card {
+background: var(--surface-2); border: 1px solid var(--border);
+border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.member-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; }
+.del-btn { background: transparent; border: none; color: var(--danger); font-size: 12px; cursor: pointer; }
+.note { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+<div class="header-left">
+<div class="app-icon">AI+</div>
+<div class="title-wrap">
+<h1>멀티 AI 단톡방 <span class="badge" id="member-count">4명</span></h1>
+<div class="subtitle" id="status-text">데모 모드 작동 중 (설정에서 API 키 입력)</div>
+</div>
+</div>
+<div class="header-actions">
+<button class="icon-btn" id="clear-btn" title="대화 비우기">🗑️</button>
+<button class="icon-btn" id="settings-btn" title="설정">⚙️</button>
+</div>
+</header>
+
+<main id="chat-box"></main>
+
+<div class="quick-bar" id="quick-bar"></div>
+
+<footer>
+<textarea id="user-input" rows="1" placeholder="메시지 입력... (@이름 으로 지목 가능)"></textarea>
+<button id="send-btn">전송</button>
+</footer>
+</div>
+
+<div class="modal-backdrop" id="modal-backdrop">
+<div class="modal">
+<div class="modal-header">
+<h2>⚙️ API 및 AI 멤버 설정</h2>
+<button class="icon-btn" id="close-modal">✕</button>
+</div>
+<div class="modal-body">
+<div class="toggle-row">
+<div>
+<div style="font-size:13px;font-weight:700;">데모 모드</div>
+<div class="note">켜두면 API 키 없이 체험 대화가 실행됩니다.</div>
+</div>
+<input type="checkbox" id="demo-toggle" style="width:20px;height:20px;" />
+</div>
+
+<div class="field">
+<label>OpenRouter 통합 API 키 (추천 - 하나로 전부 호출)</label>
+<input type="password" id="openrouter-key" placeholder="sk-or-v1-..." />
+</div>
+<div class="field">
+<label>Google AI Studio (Gemini) API 키</label>
+<input type="password" id="gemini-key" placeholder="AIza..." />
+</div>
+<div class="field">
+<label>OpenAI (ChatGPT) API 키</label>
+<input type="password" id="openai-key" placeholder="sk-..." />
+</div>
+
+<div style="border-top:1px solid var(--border); padding-top:10px;">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+<strong style="font-size:13px;">AI 멤버 목록</strong>
+<button class="chip" id="add-member-btn">+ AI 추가</button>
+</div>
+<div id="member-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+</div>
+
+<div class="note">
+※ 입력한 API 키와 대화 내용은 외부 서버로 전송되지 않고 내 기기 브라우저에만 저장됩니다.
+</div>
+<button class="save-btn" id="save-settings-btn">설정 저장하기</button>
+</div>
+</div>
+</div>
+
+<script>
+const DEFAULT_MEMBERS = [
+  {
+    id: "gemini",
+    name: "분석가",
+    emoji: "🔵",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    orModel: "google/gemini-2.5-flash",
+    prompt: "너는 논리적이고 객관적인 AI 분석가다. 핵심 사실과 장단점을 간결하게 정리해서 2~4문장으로 답해라."
+  },
+  {
+    id: "gpt",
+    name: "아이디어",
+    emoji: "🟢",
+    provider: "openai",
+    model: "gpt-4o-mini",
+    orModel: "openai/gpt-4o-mini",
+    prompt: "너는 창의적이고 실용적인 아이디어 뱅크다. 앞선 의견에 덧붙여 새로운 대안이나 팁을 2~4문장으로 제시해라."
+  },
+  {
+    id: "claude",
+    name: "비평가",
+    emoji: "🟠",
+    provider: "openrouter",
+    model: "anthropic/claude-3.5-sonnet",
+    orModel: "anthropic/claude-3.5-sonnet",
+    prompt: "너는 날카로운 비평가다. 앞선 대화의 허점, 숨은 비용, 리스크를 2~3문장으로 콕 집어 반론해라."
+  },
+  {
+    id: "summary",
+    name: "요약봇",
+    emoji: "🟣",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    orModel: "google/gemini-2.5-flash",
+    prompt: "너는 요약 전문가다. 방금 오간 대화 내용을 종합해 한 줄 결론과 핵심 포인트 2개로 깔끔하게 정리해라."
+  }
+];
+
+const STORAGE_KEY = "multi_ai_chat_v1";
+let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || {
+  demo: true,
+  keys: { openrouter: "", gemini: "", openai: "" },
+  members: DEFAULT_MEMBERS,
+  messages: [
+    { role: "system", text: "멀티 AI 단톡방에 오신 걸 환영합니다! 질문을 올리면 멤버들이 서로의 말을 읽고 토론합니다." }
+  ]
+};
+
+let isGenerating = false;
+
+const chatBox = document.getElementById("chat-box");
+const quickBar = document.getElementById("quick-bar");
+const userInput = document.getElementById("user-input");
+const sendBtn = document.getElementById("send-btn");
+const statusText = document.getElementById("status-text");
+const memberCount = document.getElementById("member-count");
+const modalBackdrop = document.getElementById("modal-backdrop");
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function renderHeader() {
+  memberCount.textContent = state.members.length + "명";
+  statusText.textContent = state.demo
+    ? "데모 모드 작동 중 (설정에서 API 키 입력)"
+    : "실시간 AI API 연결 모드";
+}
+
+function renderQuickBar() {
+  quickBar.innerHTML = "";
+  const roundBtn = document.createElement("button");
+  roundBtn.className = "chip round";
+  roundBtn.textContent = "🔄 한 바퀴 더 토론";
+  roundBtn.onclick = () =>
+    runRound(state.members, "방금 나눈 대화를 바탕으로 서로의 의견에 대해 한 바퀴 더 토론해 줘.");
+  quickBar.appendChild(roundBtn);
+
+  state.members.forEach(m => {
+    const btn = document.createElement("button");
+    btn.className = "chip";
+    btn.textContent = `@${m.name}`;
+    btn.onclick = () => {
+      userInput.value = `@${m.name} ` + userInput.value;
+      userInput.focus();
+    };
+    quickBar.appendChild(btn);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderMessages() {
+  chatBox.innerHTML = "";
+  state.messages.forEach(msg => {
+    const div = document.createElement("div");
+    div.className = `msg ${msg.role}`;
+    if (msg.role === "system") {
+      div.innerHTML = `<div class="bubble">${escapeHtml(msg.text)}</div>`;
+    } else if (msg.role === "user") {
+      div.innerHTML = `<div class="msg-content"><div class="bubble">${escapeHtml(msg.text)}</div></div>`;
+    } else {
+      div.innerHTML = `
+        <div class="avatar">${escapeHtml(msg.emoji || "🤖")}</div>
+        <div class="msg-content">
+          <div class="sender">${escapeHtml(msg.name)} <span class="model-tag">${escapeHtml(msg.model || "")}</span></div>
+          <div class="bubble">${escapeHtml(msg.text)}</div>
+        </div>
+      `;
+    }
+    chatBox.appendChild(div);
+  });
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function getHistoryText() {
+  return state.messages
+    .slice(-12)
+    .filter(m => m.role !== "system")
+    .map(m => (m.role === "user" ? `사용자: ${m.text}` : `${m.name}: ${m.text}`))
+    .join("\n");
+}
+
+async function callAI(member, instruction) {
+  if (state.demo) {
+    await new Promise(r => setTimeout(r, 600));
+    const demos = {
+      "분석가": `[데모] "${instruction.slice(0, 18)}..."에 대해 보면, 가장 중요한 건 효율성과 안정성의 균형입니다. 초기 비용은 들지만 장기적으로 유리합니다.`,
+      "아이디어": `[데모] 분석가 말에 덧붙여, 처음부터 크게 시작하기보다 작은 범위로 먼저 테스트해 보면 실패 부담을 크게 줄일 수 있어요.`,
+      "비평가": `[데모] 둘 다 낙관적이네요. 실제 운영 단계에서 유지보수 시간과 예상치 못한 변수 비용이 발생할 수 있으니 대비책이 필요합니다.`,
+      "요약봇": `[데모] 결론: 작게 시작하되 변수에 대비하세요.\n• 핵심1: 효율과 안정성 균형 검토\n• 핵심2: 유지보수 리스크 사전 점검`
+    };
+    return demos[member.name] || `[데모] ${member.name}의 의견: 충분히 검토해 볼 만한 주제입니다.`;
+  }
+
+  const history = getHistoryText();
+  const fullPrompt = `${member.prompt}\n\n[지금까지의 단톡방 대화]\n${history}\n\n위 흐름을 읽고 '${member.name}' 입장에서 한국어로 자연스럽게 답해라. 본인 이름 머리말은 붙이지 마라.`;
+
+  // Gemini direct
+  if (member.provider === "gemini" && state.keys.gemini) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${member.model}:generateContent?key=${encodeURIComponent(state.keys.gemini)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: fullPrompt }] }] })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "Gemini API 오류");
+    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "(응답 없음)";
+  }
+
+  // OpenAI direct
+  if (member.provider === "openai" && state.keys.openai) {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${state.keys.openai}`
+      },
+      body: JSON.stringify({
+        model: member.model,
+        messages: [{ role: "user", content: fullPrompt }]
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "OpenAI API 오류");
+    return data.choices?.[0]?.message?.content?.trim() || "(응답 없음)";
+  }
+
+  // OpenRouter fallback
+  if (state.keys.openrouter) {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${state.keys.openrouter}`
+      },
+      body: JSON.stringify({
+        model: member.orModel || member.model,
+        messages: [{ role: "user", content: fullPrompt }]
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "OpenRouter API 오류");
+    return data.choices?.[0]?.message?.content?.trim() || "(응답 없음)";
+  }
+
+  throw new Error(`API 키가 없습니다. 우측 상단 ⚙️ 설정에서 OpenRouter 또는 ${member.provider} 키를 입력하거나 데모 모드를 켜세요.`);
+}
+
+async function runRound(targets, userText) {
+  if (isGenerating || targets.length === 0) return;
+  isGenerating = true;
+  sendBtn.disabled = true;
+
+  for (const m of targets) {
+    const typingDiv = document.createElement("div");
+    typingDiv.className = "typing";
+    typingDiv.textContent = `${m.emoji} ${m.name} 입력 중...`;
+    chatBox.appendChild(typingDiv);
+    chatBox.scrollTop = chatBox.scrollHeight;
+
+    try {
+      const reply = await callAI(m, userText);
+      typingDiv.remove();
+      state.messages.push({ role: "ai", name: m.name, emoji: m.emoji, model: m.model, text: reply });
+    } catch (err) {
+      typingDiv.remove();
+      state.messages.push({ role: "system", text: `⚠️ ${m.name} 오류: ${err.message}` });
+    }
+    saveState();
+    renderMessages();
+  }
+
+  isGenerating = false;
+  sendBtn.disabled = false;
+}
+
+function handleSend() {
+  const text = userInput.value.trim();
+  if (!text || isGenerating) return;
+  userInput.value = "";
+  state.messages.push({ role: "user", text });
+  saveState();
+  renderMessages();
+
+  const mentioned = state.members.filter(m => text.includes(`@${m.name}`));
+  const targets = mentioned.length > 0 ? mentioned : state.members;
+  runRound(targets, text);
+}
+
+sendBtn.onclick = handleSend;
+userInput.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    handleSend();
+  }
+});
+
+document.getElementById("clear-btn").onclick = () => {
+  if (!confirm("대화 내용을 모두 지울까요?")) return;
+  state.messages = [{ role: "system", text: "대화를 초기화했습니다. 새 주제를 입력해 보세요." }];
+  saveState();
+  renderMessages();
+};
+
+function renderMemberEditor() {
+  const list = document.getElementById("member-list");
+  list.innerHTML = "";
+  state.members.forEach((m, idx) => {
+    const card = document.createElement("div");
+    card.className = "member-card";
+    card.innerHTML = `
+      <div class="member-top">
+        <span>${escapeHtml(m.emoji || "🤖")} ${escapeHtml(m.name)}</span>
+        <button type="button" class="del-btn" data-idx="${idx}">삭제</button>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <input type="text" data-field="name" data-idx="${idx}" value="${escapeHtml(m.name)}" placeholder="이름" />
+        <select data-field="provider" data-idx="${idx}">
+          <option value="gemini" ${m.provider === "gemini" ? "selected" : ""}>Gemini</option>
+          <option value="openai" ${m.provider === "openai" ? "selected" : ""}>OpenAI</option>
+          <option value="openrouter" ${m.provider === "openrouter" ? "selected" : ""}>OpenRouter</option>
+        </select>
+      </div>
+      <input type="text" data-field="model" data-idx="${idx}" value="${escapeHtml(m.model)}" placeholder="모델명" />
+      <textarea rows="2" data-field="prompt" data-idx="${idx}" placeholder="성격/역할 프롬프트">${escapeHtml(m.prompt)}</textarea>
+    `;
+    list.appendChild(card);
+  });
+
+  list.querySelectorAll(".del-btn").forEach(btn => {
+    btn.onclick = () => {
+      state.members.splice(Number(btn.dataset.idx), 1);
+      renderMemberEditor();
+    };
+  });
+  list.querySelectorAll("input, select, textarea").forEach(el => {
+    el.addEventListener("input", () => {
+      const idx = Number(el.dataset.idx);
+      const field = el.dataset.field;
+      if (state.members[idx]) {
+        state.members[idx][field] = el.value;
+      }
+    });
+    el.addEventListener("change", () => {
+      const idx = Number(el.dataset.idx);
+      const field = el.dataset.field;
+      if (state.members[idx]) {
+        state.members[idx][field] = el.value;
+      }
+    });
+  });
+}
+
+document.getElementById("add-member-btn").onclick = () => {
+  state.members.push({
+    id: "ai_" + Date.now(),
+    name: "새AI",
+    emoji: "🤖",
+    provider: "openrouter",
+    model: "deepseek/deepseek-chat",
+    orModel: "deepseek/deepseek-chat",
+    prompt: "너는 친절하고 현실적인 조언자다. 핵심만 2~3문장으로 답해라."
+  });
+  renderMemberEditor();
+};
+
+document.getElementById("settings-btn").onclick = () => {
+  document.getElementById("demo-toggle").checked = state.demo;
+  document.getElementById("openrouter-key").value = state.keys.openrouter || "";
+  document.getElementById("gemini-key").value = state.keys.gemini || "";
+  document.getElementById("openai-key").value = state.keys.openai || "";
+  renderMemberEditor();
+  modalBackdrop.classList.add("open");
+};
+
+document.getElementById("close-modal").onclick = () => modalBackdrop.classList.remove("open");
+modalBackdrop.onclick = e => { if (e.target === modalBackdrop) modalBackdrop.classList.remove("open"); };
+
+document.getElementById("save-settings-btn").onclick = () => {
+  state.demo = document.getElementById("demo-toggle").checked;
+  state.keys.openrouter = document.getElementById("openrouter-key").value.trim();
+  state.keys.gemini = document.getElementById("gemini-key").value.trim();
+  state.keys.openai = document.getElementById("openai-key").value.trim();
+  saveState();
+  renderHeader();
+  renderQuickBar();
+  modalBackdrop.classList.remove("open");
+};
+
+renderHeader();
+renderQuickBar();
+renderMessages();
+</script>
+</body>
+</html>
