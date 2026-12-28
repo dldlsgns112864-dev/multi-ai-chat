@@ -231,6 +231,45 @@ background: rgba(59,130,246,0.18); color: #93c5fd;
 }
 .credit-info a { color: #93c5fd; text-decoration: underline; }
 .credit-err { color: #fca5a5; }
+
+/* Model picker */
+.model-input-row { display: flex; gap: 6px; align-items: center; }
+.model-input-row input { flex: 1; min-width: 0; }
+.model-input-row .pick-model-btn { flex-shrink: 0; padding: 7px 9px; }
+#model-picker-backdrop { z-index: 200; }
+#model-picker-backdrop .modal { max-height: 92dvh; }
+#model-picker-backdrop .modal-body { gap: 10px; }
+#model-search-input {
+width: 100%; background: var(--surface-2); border: 1px solid var(--border);
+color: var(--text); border-radius: 10px; padding: 10px 12px; font-size: 14px; outline: none;
+}
+.model-filter-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.model-filter-chips .chip.active {
+border-color: var(--accent); color: #bfdbfe; background: rgba(59,130,246,0.2); font-weight: 700;
+}
+.model-list { display: flex; flex-direction: column; gap: 6px; }
+.model-item {
+text-align: left; width: 100%; background: var(--surface-2); border: 1px solid var(--border);
+border-radius: 10px; padding: 9px 11px; color: var(--text); cursor: pointer;
+display: flex; flex-direction: column; gap: 3px;
+}
+.model-item:active { transform: scale(0.99); }
+.model-item.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px rgba(59,130,246,0.4); }
+.model-item-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.model-item-name { font-size: 13px; font-weight: 700; word-break: break-word; }
+.model-item-id {
+font-size: 11px; color: var(--text-muted);
+font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all;
+}
+.model-badge {
+font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px;
+white-space: nowrap; flex-shrink: 0;
+}
+.model-badge.free { background: rgba(34,197,94,0.18); color: #86efac; border: 1px solid rgba(34,197,94,0.4); }
+.model-badge.paid { background: rgba(148,163,184,0.15); color: #cbd5e1; border: 1px solid var(--border); }
+.model-badge.var { background: rgba(250,204,21,0.14); color: #fde68a; border: 1px solid rgba(250,204,21,0.35); }
+.model-more-note { font-size: 11px; color: var(--text-muted); text-align: center; padding: 6px 0 2px; }
+.model-error { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; color: #fca5a5; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -315,6 +354,25 @@ background: rgba(59,130,246,0.18); color: #93c5fd;
 </div>
 </div>
 
+<div class="modal-backdrop" id="model-picker-backdrop">
+<div class="modal">
+<div class="modal-header">
+<h2>모델 선택</h2>
+<button class="icon-btn" id="close-model-picker" type="button">✕</button>
+</div>
+<div class="modal-body">
+<input type="text" id="model-search-input" placeholder="모델 이름/ID 검색 (gemini, gpt, claude, deepseek, free)" autocomplete="off" />
+<div class="model-filter-chips">
+<button type="button" class="chip active" data-filter="recommended">추천</button>
+<button type="button" class="chip" data-filter="free">무료만</button>
+<button type="button" class="chip" data-filter="all">전체</button>
+</div>
+<div id="model-picker-status" class="note"></div>
+<div id="model-list" class="model-list"></div>
+</div>
+</div>
+</div>
+
 <script>
 const DEFAULT_MEMBERS = [
   {
@@ -369,6 +427,26 @@ let isGenerating = false;
 let currentRunId = 0;
 let currentAbortController = null;
 let creditsCache = null;
+let cachedModels = null;
+let modelsLoading = false;
+let modelsError = "";
+let pickerFilter = "recommended";
+let pickerSearch = "";
+let pickerMemberIdx = null;
+const MODELS_URL = "https://openrouter.ai/api/v1/models";
+const MAX_RENDERED_MODELS = 80;
+const MODEL_FALLBACK_FREE = { id: "openrouter/free", name: "Free Models Router", created: 0, prompt: "0", completion: "0", modality: "text->text" };
+const RECOMMENDED_MODEL_IDS = [
+  "openrouter/free",
+  "openai/gpt-6.3-astra",
+  "openai/gpt-6.2-sol",
+  "google/gemini-helium",
+  "google/gemini-4-neon",
+  "anthropic/claude-opus-5.6",
+  "anthropic/claude-sonnet-5.6",
+  "deepseek/deepseek-v4.1-flash-1214",
+  "deepseek/deepseek-v4-pro-0813"
+];
 const RESPONSE_TIMEOUT_MS = 20000;
 const FILE_PROMPT_CSV = "아래 내용을 엑셀에서 바로 열 수 있게 csv 코드블록으로만 만들어 줘: ";
 const FILE_PROMPT_CODE = "아래 내용을 실행 가능한 HTML 또는 Python 코드블록으로 만들어 줘: ";
@@ -382,6 +460,10 @@ const stopBtn = document.getElementById("stop-btn");
 const statusText = document.getElementById("status-text");
 const memberCount = document.getElementById("member-count");
 const modalBackdrop = document.getElementById("modal-backdrop");
+const modelPickerBackdrop = document.getElementById("model-picker-backdrop");
+const modelSearchInput = document.getElementById("model-search-input");
+const modelListEl = document.getElementById("model-list");
+const modelPickerStatusEl = document.getElementById("model-picker-status");
 
 function setGenerating(on) {
   isGenerating = on;
@@ -1114,7 +1196,10 @@ function renderMemberEditor() {
           <option value="openrouter" ${m.provider === "openrouter" ? "selected" : ""}>OpenRouter</option>
         </select>
       </div>
-      <input type="text" data-field="model" data-idx="${idx}" value="${escapeHtml(m.model)}" placeholder="모델명" />
+      <div class="model-input-row">
+        <input type="text" data-field="model" data-idx="${idx}" value="${escapeHtml(m.model)}" placeholder="모델명" />
+        <button type="button" class="chip pick-model-btn" data-idx="${idx}" title="OpenRouter 모델 목록에서 선택">🔍 목록</button>
+      </div>
       <textarea rows="2" data-field="prompt" data-idx="${idx}" placeholder="성격/역할 프롬프트">${escapeHtml(m.prompt)}</textarea>
     `;
     list.appendChild(card);
@@ -1125,6 +1210,9 @@ function renderMemberEditor() {
       state.members.splice(Number(btn.dataset.idx), 1);
       renderMemberEditor();
     };
+  });
+  list.querySelectorAll(".pick-model-btn").forEach(btn => {
+    btn.onclick = () => openModelPicker(Number(btn.dataset.idx));
   });
   list.querySelectorAll("input, select, textarea").forEach(el => {
     const syncField = () => {
@@ -1193,6 +1281,276 @@ document.getElementById("save-settings-btn").onclick = () => {
   modalBackdrop.classList.remove("open");
   refreshCreditsSilently();
 };
+
+function normalizeModel(m) {
+  const p = m && m.pricing ? m.pricing : {};
+  const arch = m && m.architecture ? m.architecture : {};
+  return {
+    id: String(m && m.id ? m.id : ""),
+    name: String(m && m.name ? m.name : (m && m.id ? m.id : "")),
+    created: Number(m && m.created) || 0,
+    prompt: p.prompt != null ? String(p.prompt) : "",
+    completion: p.completion != null ? String(p.completion) : "",
+    modality: String(arch.modality || "")
+  };
+}
+
+function isFreeModel(m) {
+  if (!m) return false;
+  if (m.id === "openrouter/free") return true;
+  if (/:free$/i.test(m.id)) return true;
+  return m.prompt === "0" && m.completion === "0";
+}
+
+function isChatTextModel(m) {
+  if (!m || !m.id) return false;
+  if (m.id.indexOf(":") !== -1) return false;
+  if (!m.modality || m.modality.indexOf("->text") === -1) return false;
+  const id = m.id.toLowerCase();
+  if (id.indexOf("image") !== -1 || id.indexOf("audio") !== -1 || id.indexOf("video") !== -1) return false;
+  if (id.indexOf("lyria") !== -1 || id.indexOf("banana") !== -1 || id.indexOf("omni") !== -1) return false;
+  return true;
+}
+
+function sortByCreatedDesc(a, b) {
+  return (b.created || 0) - (a.created || 0);
+}
+
+function getRecommendedModels(models) {
+  const list = models || [];
+  const byId = new Map(list.map(m => [m.id, m]));
+  const result = [];
+  const seen = new Set();
+  const add = m => {
+    if (m && m.id && !seen.has(m.id)) { seen.add(m.id); result.push(m); }
+  };
+  add(byId.get("openrouter/free") || MODEL_FALLBACK_FREE);
+  RECOMMENDED_MODEL_IDS.forEach(id => {
+    if (id !== "openrouter/free") add(byId.get(id));
+  });
+  ["openai/", "google/", "anthropic/", "deepseek/"].forEach(prefix => {
+    const hasOne = result.some(m => m.id.indexOf(prefix) === 0);
+    if (hasOne) return;
+    const latest = list.filter(m => m.id.indexOf(prefix) === 0 && isChatTextModel(m)).sort(sortByCreatedDesc);
+    latest.slice(0, 2).forEach(add);
+  });
+  return result;
+}
+
+function formatPerMillion(raw) {
+  const n = Number(raw);
+  if (!isFinite(n)) return "-";
+  if (n < 0) return "변동";
+  const perM = n * 1000000;
+  if (perM === 0) return "0";
+  if (perM >= 1) return "$" + perM.toFixed(2);
+  let s = perM.toFixed(4);
+  s = s.replace(/0+$/, "").replace(/\.$/, "");
+  return "$" + s;
+}
+
+function getModelBadge(m) {
+  if (isFreeModel(m)) return { cls: "free", text: "무료" };
+  const p = Number(m.prompt);
+  const c = Number(m.completion);
+  if (!isFinite(p) || !isFinite(c) || p < 0 || c < 0) return { cls: "var", text: "가격 변동" };
+  return {
+    cls: "paid",
+    text: `입력 ${formatPerMillion(m.prompt)} / 출력 ${formatPerMillion(m.completion)} / 1M`
+  };
+}
+
+function buildPickerList() {
+  const q = pickerSearch.trim().toLowerCase();
+  const models = cachedModels || [];
+  let items;
+  if (pickerFilter === "free") {
+    items = models.filter(isFreeModel);
+  } else if (pickerFilter === "all") {
+    items = models.slice();
+  } else {
+    items = q ? models.slice() : getRecommendedModels(models);
+  }
+  items.sort(sortByCreatedDesc);
+
+  if (q) {
+    items = items.filter(m => (m.id + " " + m.name).toLowerCase().indexOf(q) !== -1);
+    if (pickerFilter === "recommended") {
+      const recIds = new Set(getRecommendedModels(models).map(m => m.id));
+      items.sort((a, b) => {
+        const ra = recIds.has(a.id) ? 0 : 1;
+        const rb = recIds.has(b.id) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        return sortByCreatedDesc(a, b);
+      });
+    }
+  }
+
+  const freeRouter = models.find(m => m.id === "openrouter/free") || MODEL_FALLBACK_FREE;
+  const rest = items.filter(m => m.id !== "openrouter/free");
+  const freeMatches = !q || (freeRouter.id + " " + freeRouter.name).toLowerCase().indexOf(q) !== -1;
+  return freeMatches ? [freeRouter].concat(rest) : rest;
+}
+
+function selectModel(modelId) {
+  if (pickerMemberIdx == null) return;
+  const member = state.members[pickerMemberIdx];
+  if (!member) return;
+  member.model = modelId;
+  member.orModel = modelId;
+  member.provider = "openrouter";
+  closeModelPicker();
+  renderMemberEditor();
+}
+
+function closeModelPicker() {
+  modelPickerBackdrop.classList.remove("open");
+  pickerMemberIdx = null;
+}
+
+function openModelPicker(idx) {
+  pickerMemberIdx = idx;
+  pickerFilter = "recommended";
+  pickerSearch = "";
+  modelSearchInput.value = "";
+  modelPickerBackdrop.classList.add("open");
+  renderModelList();
+  if (!cachedModels) loadOpenRouterModels(false);
+}
+
+async function loadOpenRouterModels(force) {
+  if (modelsLoading) return;
+  if (cachedModels && !force) {
+    renderModelList();
+    return;
+  }
+  modelsLoading = true;
+  modelsError = "";
+  renderModelList();
+  try {
+    const res = await fetch(MODELS_URL);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    const raw = Array.isArray(json && json.data) ? json.data : [];
+    const models = raw.map(normalizeModel).filter(m => m.id);
+    if (models.length === 0) throw new Error("모델 목록이 비어 있습니다");
+    cachedModels = models;
+  } catch (e) {
+    modelsError = e && e.message ? e.message : "네트워크 오류";
+  } finally {
+    modelsLoading = false;
+    renderModelList();
+  }
+}
+
+function renderModelList() {
+  if (!modelListEl || !modelPickerStatusEl) return;
+  document.querySelectorAll("#model-picker-backdrop .model-filter-chips .chip").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.filter === pickerFilter);
+  });
+
+  const items = buildPickerList();
+  const total = items.length;
+  const shown = items.slice(0, MAX_RENDERED_MODELS);
+  const q = pickerSearch.trim();
+
+  let status = "";
+  if (modelsLoading) {
+    status = "OpenRouter 모델 목록을 불러오는 중...";
+  } else if (modelsError) {
+    status = "";
+  } else if (q) {
+    status = `검색 결과 ${total}개`;
+  } else {
+    const label = pickerFilter === "free" ? "무료 모델" : (pickerFilter === "all" ? "전체 모델" : "추천 모델");
+    status = `${label} ${total}개`;
+    if (pickerFilter === "all" && total > MAX_RENDERED_MODELS) {
+      status += " · 최신순 · 검색어로 좁혀 보세요";
+    }
+  }
+  if (!modelsError && total > MAX_RENDERED_MODELS) {
+    status += ` (상위 ${MAX_RENDERED_MODELS}개 표시) — 검색어로 좁혀 보세요`;
+  }
+  modelPickerStatusEl.textContent = status;
+
+  modelListEl.innerHTML = "";
+
+  shown.forEach(m => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "model-item";
+    const current = pickerMemberIdx != null && state.members[pickerMemberIdx] && state.members[pickerMemberIdx].model === m.id;
+    if (current) btn.classList.add("current");
+
+    const top = document.createElement("div");
+    top.className = "model-item-top";
+    const nameEl = document.createElement("span");
+    nameEl.className = "model-item-name";
+    nameEl.textContent = m.name || m.id;
+    const badge = getModelBadge(m);
+    const badgeEl = document.createElement("span");
+    badgeEl.className = "model-badge " + badge.cls;
+    badgeEl.textContent = badge.text;
+    top.appendChild(nameEl);
+    top.appendChild(badgeEl);
+
+    const idEl = document.createElement("div");
+    idEl.className = "model-item-id";
+    idEl.textContent = m.id;
+
+    btn.appendChild(top);
+    btn.appendChild(idEl);
+    btn.onclick = () => selectModel(m.id);
+    modelListEl.appendChild(btn);
+  });
+
+  if (!modelsLoading && !modelsError && total === 0) {
+    const empty = document.createElement("div");
+    empty.className = "note";
+    empty.textContent = "조건에 맞는 모델이 없습니다. 다른 검색어를 입력해 보세요.";
+    modelListEl.appendChild(empty);
+  }
+
+  if (!modelsLoading && !modelsError && total > MAX_RENDERED_MODELS) {
+    const more = document.createElement("div");
+    more.className = "model-more-note";
+    more.textContent = `총 ${total}개 중 상위 ${MAX_RENDERED_MODELS}개만 표시 중입니다. 검색어로 좁혀 보세요.`;
+    modelListEl.appendChild(more);
+  }
+
+  if (modelsError) {
+    const err = document.createElement("div");
+    err.className = "model-error";
+    const errText = document.createElement("span");
+    errText.textContent = `⚠️ 모델 목록을 불러오지 못했습니다 (${modelsError})`;
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "chip";
+    retryBtn.textContent = "다시 불러오기";
+    retryBtn.onclick = () => loadOpenRouterModels(true);
+    err.appendChild(errText);
+    err.appendChild(retryBtn);
+    modelListEl.appendChild(err);
+  }
+}
+
+modelSearchInput.addEventListener("input", () => {
+  pickerSearch = modelSearchInput.value;
+  renderModelList();
+});
+
+document.querySelectorAll("#model-picker-backdrop .model-filter-chips .chip").forEach(btn => {
+  btn.onclick = () => {
+    pickerFilter = btn.dataset.filter;
+    renderModelList();
+  };
+});
+
+document.getElementById("close-model-picker").onclick = closeModelPicker;
+modelPickerBackdrop.onclick = e => { if (e.target === modelPickerBackdrop) closeModelPicker(); };
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && modelPickerBackdrop.classList.contains("open")) closeModelPicker();
+});
 
 renderHeader();
 renderQuickBar();
