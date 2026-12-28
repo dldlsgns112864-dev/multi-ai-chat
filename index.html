@@ -1343,7 +1343,7 @@ function formatPerMillion(raw) {
   if (n < 0) return "변동";
   const perM = n * 1000000;
   if (perM === 0) return "0";
-  if (perM >= 1) return "$" + perM.toFixed(2);
+  if (perM >= 0.01) return "$" + perM.toFixed(2);
   let s = perM.toFixed(4);
   s = s.replace(/0+$/, "").replace(/\.$/, "");
   return "$" + s;
@@ -1457,19 +1457,17 @@ function renderModelList() {
   let status = "";
   if (modelsLoading) {
     status = "OpenRouter 모델 목록을 불러오는 중...";
-  } else if (modelsError) {
-    status = "";
-  } else if (q) {
-    status = `검색 결과 ${total}개`;
-  } else {
-    const label = pickerFilter === "free" ? "무료 모델" : (pickerFilter === "all" ? "전체 모델" : "추천 모델");
-    status = `${label} ${total}개`;
-    if (pickerFilter === "all" && total > MAX_RENDERED_MODELS) {
-      status += " · 최신순 · 검색어로 좁혀 보세요";
+  } else if (!modelsError) {
+    if (q) {
+      status = `검색 결과 ${total}개`;
+    } else {
+      const label = pickerFilter === "free" ? "무료 모델" : (pickerFilter === "all" ? "전체 모델" : "추천 모델");
+      status = `${label} ${total}개`;
+      if (pickerFilter === "all") status += " · 최신순";
     }
-  }
-  if (!modelsError && total > MAX_RENDERED_MODELS) {
-    status += ` (상위 ${MAX_RENDERED_MODELS}개 표시) — 검색어로 좁혀 보세요`;
+    if (total > MAX_RENDERED_MODELS) {
+      status += ` · 상위 ${MAX_RENDERED_MODELS}개 표시`;
+    }
   }
   modelPickerStatusEl.textContent = status;
 
