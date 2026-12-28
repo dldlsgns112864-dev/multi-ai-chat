@@ -89,7 +89,8 @@ width: 34px; height: 34px; border-radius: 12px; flex-shrink: 0;
 display: flex; align-items: center; justify-content: center; font-size: 17px;
 background: var(--surface-2); border: 1px solid var(--border);
 }
-.msg-content { display: flex; flex-direction: column; gap: 4px; }
+.msg-content { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+.msg.has-file { width: 90%; }
 .sender { font-size: 12px; font-weight: 600; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
 .model-tag { font-size: 10px; color: #60a5fa; background: rgba(59,130,246,0.12); padding: 1px 5px; border-radius: 6px; }
 .bubble {
@@ -112,6 +113,38 @@ padding: 6px 12px; border-radius: 999px; text-align: center;
 }
 .typing { font-size: 12px; color: var(--text-muted); padding: 4px 10px; font-style: italic; }
 
+.file-card {
+width: 100%; max-width: 100%;
+background: var(--surface-2);
+border: 1px solid var(--border);
+border-radius: 12px;
+overflow: hidden;
+margin-top: 2px;
+}
+.file-card-head {
+display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+padding: 7px 9px; border-bottom: 1px solid var(--border);
+background: rgba(59,130,246,0.08);
+}
+.lang-badge {
+font-size: 10px; font-weight: 700; color: #93c5fd;
+background: rgba(59,130,246,0.18); padding: 2px 6px; border-radius: 6px;
+}
+.file-name { font-size: 11px; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; flex: 1; min-width: 80px; word-break: break-all; }
+.file-actions { display: flex; gap: 5px; margin-left: auto; }
+.file-btn {
+font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 8px; cursor: pointer;
+border: 1px solid var(--border); background: var(--surface); color: var(--text); white-space: nowrap;
+}
+.file-btn.save { border-color: var(--accent); color: #bfdbfe; background: rgba(59,130,246,0.15); }
+.file-btn:active { transform: scale(0.96); }
+.code-body {
+margin: 0; padding: 9px 10px; overflow-x: auto; max-height: 280px; overflow-y: auto;
+font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+font-size: 12px; line-height: 1.45; color: var(--text); white-space: pre; tab-size: 2;
+}
+.file-note { padding: 6px 9px; font-size: 11px; color: var(--text-muted); }
+
 .quick-bar {
 display: flex; gap: 6px; padding: 8px 12px 4px;
 overflow-x: auto; flex-shrink: 0; scrollbar-width: none;
@@ -122,6 +155,7 @@ border: 1px solid var(--border); background: var(--surface-2); color: var(--text
 font-size: 12px; padding: 5px 10px; border-radius: 999px; white-space: nowrap; cursor: pointer;
 }
 .chip.round { border-color: #3b82f6; color: #93c5fd; background: rgba(59,130,246,0.12); }
+.chip.file { border-color: #22c55e; color: #86efac; background: rgba(34,197,94,0.12); }
 
 footer {
 display: flex; gap: 8px; padding: 8px 12px 14px;
@@ -182,6 +216,21 @@ border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 
 .member-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; }
 .del-btn { background: transparent; border: none; color: var(--danger); font-size: 12px; cursor: pointer; }
 .note { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+.credit-card {
+background: var(--surface-2); border: 1px solid var(--border);
+border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.credit-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.credit-info { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.credit-main { font-size: 12px; color: var(--text-muted); }
+.credit-main strong { font-size: 16px; color: #86efac; margin-left: 4px; }
+.credit-line { font-size: 12px; color: var(--text); }
+.credit-badge {
+display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+background: rgba(59,130,246,0.18); color: #93c5fd;
+}
+.credit-info a { color: #93c5fd; text-decoration: underline; }
+.credit-err { color: #fca5a5; }
 </style>
 </head>
 <body>
@@ -237,6 +286,14 @@ border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 
 <div class="field">
 <label>OpenAI (ChatGPT) API 키</label>
 <input type="password" id="openai-key" placeholder="sk-..." />
+</div>
+
+<div class="credit-card">
+<div class="credit-head">
+<strong style="font-size:13px;">💳 OpenRouter 크레딧 / 사용량</strong>
+<button type="button" class="chip" id="refresh-credits-btn">잔액 조회</button>
+</div>
+<div id="credits-info" class="credit-info"></div>
 </div>
 
 <div style="border-top:1px solid var(--border); padding-top:10px;">
@@ -311,7 +368,11 @@ let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || {
 let isGenerating = false;
 let currentRunId = 0;
 let currentAbortController = null;
+let creditsCache = null;
 const RESPONSE_TIMEOUT_MS = 20000;
+const FILE_PROMPT_CSV = "아래 내용을 엑셀에서 바로 열 수 있게 csv 코드블록으로만 만들어 줘: ";
+const FILE_PROMPT_CODE = "아래 내용을 실행 가능한 HTML 또는 Python 코드블록으로 만들어 줘: ";
+const FILE_OUTPUT_GUIDE = "사용자가 엑셀/표/CSV/코드/파일을 요청하면 반드시 적절한 코드블록(```csv, ```html, ```python 등)으로 완성된 내용을 출력하라. (단, 2~4문장 제한은 파일/코드 요청 시에는 적용하지 않는다.) 코드블록은 반드시 ```로 열고 ```로 닫아라.";
 
 const chatBox = document.getElementById("chat-box");
 const quickBar = document.getElementById("quick-bar");
@@ -368,11 +429,160 @@ function saveState() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
-function renderHeader() {
+function toNum(v) {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return isFinite(n) ? n : null;
+}
+
+function formatUsd(value, decimals) {
+  if (value == null || !isFinite(Number(value))) return "-";
+  return "$" + Number(value).toFixed(decimals == null ? 4 : decimals);
+}
+
+function updateHeaderStatus() {
   memberCount.textContent = state.members.length + "명";
-  statusText.textContent = state.demo
-    ? "데모 모드 작동 중 (설정에서 API 키 입력)"
-    : "실시간 AI API 연결 모드";
+  if (state.demo) {
+    statusText.textContent = "데모 모드 작동 중 (설정에서 API 키 입력)";
+    return;
+  }
+  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
+  let text = "실시간 AI API 연결 모드";
+  if (key && creditsCache) {
+    if (creditsCache.credits) {
+      text = `실시간 연결 · 잔액 ${formatUsd(creditsCache.credits.remaining, 2)}`;
+    } else if (creditsCache.keyInfo && creditsCache.keyInfo.usage_daily != null) {
+      text = `실시간 연결 · 오늘 ${formatUsd(creditsCache.keyInfo.usage_daily, 2)}`;
+    }
+  }
+  statusText.textContent = text;
+}
+
+function renderHeader() {
+  updateHeaderStatus();
+}
+
+function renderCreditsInfo() {
+  const infoEl = document.getElementById("credits-info");
+  if (!infoEl) return;
+  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
+  if (!key || state.demo) {
+    infoEl.innerHTML = '<div class="note">OpenRouter API 키를 입력하고 데모 모드를 끄면 크레딧/사용량을 조회할 수 있습니다.</div>';
+    return;
+  }
+  const info = creditsCache;
+  if (!info) {
+    infoEl.innerHTML = '<div class="note">‘잔액 조회’ 버튼을 눌러 OpenRouter 크레딧/사용량을 확인해 보세요.</div>';
+    return;
+  }
+  const lines = [];
+  if (info.credits) {
+    const c = info.credits;
+    lines.push(`<div class="credit-main">남은 잔액 <strong>${escapeHtml(formatUsd(c.remaining, 4))}</strong></div>`);
+    lines.push(`<div class="note">총 충전 ${escapeHtml(formatUsd(c.total, 4))} / 누적 사용 ${escapeHtml(formatUsd(c.usage, 4))}</div>`);
+  } else if (info.creditsForbidden) {
+    lines.push('<div class="note">총 잔액 조회는 계정 소유자/관리 키에서만 가능해요. (키 사용량은 정상 표시됨)</div>');
+  }
+  if (info.keyInfo) {
+    const k = info.keyInfo;
+    const usageBits = [];
+    if (k.usage_daily != null) usageBits.push(`오늘 ${escapeHtml(formatUsd(k.usage_daily, 4))}`);
+    if (k.usage_monthly != null) usageBits.push(`이번 달 ${escapeHtml(formatUsd(k.usage_monthly, 4))}`);
+    if (usageBits.length) lines.push(`<div class="credit-line">사용량 · ${usageBits.join(" · ")}</div>`);
+    if (k.limit != null) {
+      const remText = k.limit_remaining != null ? `${escapeHtml(formatUsd(k.limit_remaining, 4))} 남음` : "-";
+      lines.push(`<div class="credit-line">키 한도 ${escapeHtml(formatUsd(k.limit, 4))} 중 ${remText}</div>`);
+    }
+    if (k.is_free_tier) lines.push('<div class="credit-line"><span class="credit-badge">무료 티어</span></div>');
+  }
+  if (info.credits == null) {
+    lines.push('<div class="note">크레딧 확인/충전: <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">OpenRouter 크레딧 페이지</a></div>');
+  }
+  if (info.errorMessage) lines.push(`<div class="note credit-err">⚠️ ${escapeHtml(info.errorMessage)}</div>`);
+  infoEl.innerHTML = lines.join("");
+}
+
+async function fetchOpenRouterCredits(showStatus) {
+  const infoEl = document.getElementById("credits-info");
+  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
+  if (!key || state.demo) {
+    creditsCache = null;
+    updateHeaderStatus();
+    if (showStatus && infoEl) renderCreditsInfo();
+    return null;
+  }
+  if (showStatus && infoEl) {
+    infoEl.innerHTML = '<div class="note">OpenRouter 크레딧/사용량을 불러오는 중...</div>';
+  }
+
+  const headers = { Authorization: `Bearer ${key}` };
+  let credits = null;
+  let creditsForbidden = false;
+  let keyInfo = null;
+  let errorMessage = "";
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/credits", { headers });
+    if (res.ok) {
+      const json = await res.json();
+      const d = json && json.data ? json.data : {};
+      const total = toNum(d.total_credits);
+      const usage = toNum(d.total_usage);
+      if (total != null && usage != null) {
+        credits = { total, usage, remaining: total - usage };
+      }
+    } else if (res.status === 403) {
+      creditsForbidden = true;
+    } else if (res.status === 401) {
+      errorMessage = "OpenRouter API 키가 유효하지 않습니다 (401)";
+    }
+  } catch (e) {}
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/key", { headers });
+    if (res.ok) {
+      const json = await res.json();
+      const d = json && json.data ? json.data : {};
+      keyInfo = {
+        usage: toNum(d.usage),
+        usage_daily: toNum(d.usage_daily),
+        usage_weekly: toNum(d.usage_weekly),
+        usage_monthly: toNum(d.usage_monthly),
+        limit: toNum(d.limit),
+        limit_remaining: toNum(d.limit_remaining),
+        is_free_tier: !!d.is_free_tier
+      };
+    } else if (res.status === 401) {
+      errorMessage = errorMessage || "OpenRouter API 키가 유효하지 않습니다 (401)";
+    } else if (!errorMessage) {
+      errorMessage = `OpenRouter 사용량 조회 실패 (${res.status})`;
+    }
+  } catch (e) {
+    if (!errorMessage) errorMessage = "네트워크 오류로 사용량을 불러오지 못했습니다.";
+  }
+
+  creditsCache = { credits, creditsForbidden, keyInfo, errorMessage, updatedAt: Date.now() };
+  updateHeaderStatus();
+  if (infoEl && (showStatus || modalBackdrop.classList.contains("open"))) renderCreditsInfo();
+  return creditsCache;
+}
+
+function refreshCreditsSilently() {
+  const key = (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim();
+  if (state.demo || !key) {
+    creditsCache = null;
+    updateHeaderStatus();
+    return;
+  }
+  fetchOpenRouterCredits(false).catch(() => {});
+}
+
+function applyFilePrompt(prefix, otherPrefix) {
+  let cur = userInput.value.trim();
+  if (cur.startsWith(prefix)) { userInput.focus(); return; }
+  if (cur.startsWith(otherPrefix)) cur = cur.slice(otherPrefix.length).trim();
+  userInput.value = prefix + cur;
+  userInput.focus();
 }
 
 function renderQuickBar() {
@@ -383,6 +593,18 @@ function renderQuickBar() {
   roundBtn.onclick = () =>
     runRound(state.members, "방금 나눈 대화를 바탕으로 서로의 의견에 대해 한 바퀴 더 토론해 줘.");
   quickBar.appendChild(roundBtn);
+
+  const csvChip = document.createElement("button");
+  csvChip.className = "chip file";
+  csvChip.textContent = "📊 엑셀(CSV)로 만들기";
+  csvChip.onclick = () => applyFilePrompt(FILE_PROMPT_CSV, FILE_PROMPT_CODE);
+  quickBar.appendChild(csvChip);
+
+  const codeChip = document.createElement("button");
+  codeChip.className = "chip file";
+  codeChip.textContent = "💻 코드(HTML/PY)로 만들기";
+  codeChip.onclick = () => applyFilePrompt(FILE_PROMPT_CODE, FILE_PROMPT_CSV);
+  quickBar.appendChild(codeChip);
 
   state.members.forEach(m => {
     const btn = document.createElement("button");
@@ -405,6 +627,211 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+const CODE_LANG_MAP = {
+  csv: { ext: ".csv", label: "CSV", mime: "text/csv;charset=utf-8" },
+  html: { ext: ".html", label: "HTML", mime: "text/html;charset=utf-8" },
+  htm: { ext: ".html", label: "HTML", mime: "text/html;charset=utf-8" },
+  python: { ext: ".py", label: "Python", mime: "text/x-python;charset=utf-8" },
+  py: { ext: ".py", label: "Python", mime: "text/x-python;charset=utf-8" },
+  javascript: { ext: ".js", label: "JavaScript", mime: "text/javascript;charset=utf-8" },
+  js: { ext: ".js", label: "JavaScript", mime: "text/javascript;charset=utf-8" },
+  json: { ext: ".json", label: "JSON", mime: "application/json;charset=utf-8" },
+  sql: { ext: ".sql", label: "SQL", mime: "text/plain;charset=utf-8" },
+  css: { ext: ".css", label: "CSS", mime: "text/css;charset=utf-8" },
+  markdown: { ext: ".md", label: "Markdown", mime: "text/markdown;charset=utf-8" },
+  md: { ext: ".md", label: "Markdown", mime: "text/markdown;charset=utf-8" }
+};
+
+function getLangInfo(lang) {
+  const key = String(lang || "").trim().toLowerCase();
+  if (CODE_LANG_MAP[key]) return CODE_LANG_MAP[key];
+  return { ext: ".txt", label: key ? key.toUpperCase() : "TEXT", mime: "text/plain;charset=utf-8" };
+}
+
+function safeFilePart(str) {
+  return String(str || "AI").replace(/[^0-9A-Za-z가-힣_-]+/g, "_") || "AI";
+}
+
+function splitCodeFences(text) {
+  const blocks = [];
+  const lines = String(text || "").split(/\r?\n/);
+  let buffer = [];
+  let inCode = false;
+  let lang = "";
+  let codeLines = [];
+  const flushText = () => {
+    const t = buffer.join("\n").trim();
+    if (t) blocks.push({ type: "text", text: t });
+    buffer = [];
+  };
+  for (const line of lines) {
+    const open = line.match(/^\s*```\s*([a-zA-Z0-9_+\-.#]*)\s*$/);
+    if (!inCode && open) {
+      flushText();
+      inCode = true;
+      lang = open[1] || "";
+      codeLines = [];
+    } else if (inCode && /^\s*```\s*$/.test(line)) {
+      blocks.push({ type: "code", lang: lang, code: codeLines.join("\n") });
+      inCode = false;
+      lang = "";
+      codeLines = [];
+    } else if (inCode) {
+      codeLines.push(line);
+    } else {
+      buffer.push(line);
+    }
+  }
+  if (inCode) {
+    blocks.push({ type: "code", lang: lang, code: codeLines.join("\n") });
+  } else {
+    flushText();
+  }
+  return blocks;
+}
+
+function splitPipeRow(line) {
+  let s = String(line || "").trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map(c => c.trim());
+}
+
+function isPipeTableLine(line) {
+  const s = String(line || "").trim();
+  if (!s || s.indexOf("|") === -1) return false;
+  if (s.startsWith("```")) return false;
+  const cells = splitPipeRow(s);
+  if (cells.length < 2) return false;
+  return (s.startsWith("|") && s.endsWith("|")) || /\s\|\s/.test(s);
+}
+
+function isTableSeparatorRow(cells) {
+  return cells.length > 0 && cells.every(c => /^:?-{2,}:?$/.test(c.replace(/\s+/g, "")));
+}
+
+function extractPipeTables(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const tables = [];
+  let cur = [];
+  const flush = () => {
+    if (cur.length >= 2) {
+      const rows = cur.map(splitPipeRow).filter(r => !isTableSeparatorRow(r));
+      if (rows.length >= 2 && rows.some(r => r.length >= 2)) tables.push(rows);
+    }
+    cur = [];
+  };
+  for (const line of lines) {
+    if (isPipeTableLine(line)) cur.push(line);
+    else flush();
+  }
+  flush();
+  return tables;
+}
+
+function csvEscapeCell(value) {
+  const s = String(value == null ? "" : value);
+  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+function rowsToCsv(rows) {
+  return rows.map(r => r.map(csvEscapeCell).join(",")).join("\r\n") + "\r\n";
+}
+
+function downloadTextFile(filename, content, mime, addBom) {
+  const data = addBom ? "\uFEFF" + content : content;
+  const blob = new Blob([data], { type: mime || "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function copyTextToClipboard(text, btn) {
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (e) {}
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.top = "-1000px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch (e) { ok = false; }
+  }
+  if (btn) {
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    btn.textContent = ok ? "복사됨 ✓" : "복사 실패";
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => { btn.textContent = btn.dataset.label; }, 1200);
+  }
+}
+
+function buildFileCard(filename, label, content, mime, addBom, opts) {
+  const options = opts || {};
+  const card = document.createElement("div");
+  card.className = "file-card";
+
+  const head = document.createElement("div");
+  head.className = "file-card-head";
+  const badge = document.createElement("span");
+  badge.className = "lang-badge";
+  badge.textContent = label;
+  const nameEl = document.createElement("span");
+  nameEl.className = "file-name";
+  nameEl.textContent = filename;
+  const actions = document.createElement("div");
+  actions.className = "file-actions";
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "file-btn";
+  copyBtn.textContent = "복사";
+  copyBtn.onclick = () => copyTextToClipboard(content, copyBtn);
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "file-btn save";
+  saveBtn.textContent = "파일 저장";
+  saveBtn.onclick = () => downloadTextFile(filename, content, mime, addBom);
+  actions.appendChild(copyBtn);
+  actions.appendChild(saveBtn);
+  head.appendChild(badge);
+  head.appendChild(nameEl);
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  if (options.showBody !== false) {
+    const pre = document.createElement("pre");
+    pre.className = "code-body";
+    const code = document.createElement("code");
+    code.textContent = content;
+    pre.appendChild(code);
+    card.appendChild(pre);
+  }
+  if (options.note) {
+    const note = document.createElement("div");
+    note.className = "file-note";
+    note.textContent = options.note;
+    card.appendChild(note);
+  }
+  return card;
+}
+
 function renderMessages() {
   chatBox.innerHTML = "";
   state.messages.forEach(msg => {
@@ -415,13 +842,54 @@ function renderMessages() {
     } else if (msg.role === "user") {
       div.innerHTML = `<div class="msg-content"><div class="bubble">${escapeHtml(msg.text)}</div></div>`;
     } else {
-      div.innerHTML = `
-        <div class="avatar">${escapeHtml(msg.emoji || "🤖")}</div>
-        <div class="msg-content">
-          <div class="sender">${escapeHtml(msg.name)} <span class="model-tag">${escapeHtml(msg.model || "")}</span></div>
-          <div class="bubble">${escapeHtml(msg.text)}</div>
-        </div>
-      `;
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = msg.emoji || "🤖";
+      const content = document.createElement("div");
+      content.className = "msg-content";
+      const sender = document.createElement("div");
+      sender.className = "sender";
+      sender.appendChild(document.createTextNode((msg.name || "") + " "));
+      const modelTag = document.createElement("span");
+      modelTag.className = "model-tag";
+      modelTag.textContent = msg.model || "";
+      sender.appendChild(modelTag);
+      content.appendChild(sender);
+
+      const blocks = splitCodeFences(msg.text || "");
+      const hasCode = blocks.some(b => b.type === "code");
+      let fileCount = 0;
+      blocks.forEach(b => {
+        if (b.type === "code") {
+          fileCount++;
+          const info = getLangInfo(b.lang);
+          const isCsv = info.ext === ".csv";
+          const filename = `ai_${safeFilePart(msg.name)}_${fileCount}${info.ext}`;
+          content.appendChild(buildFileCard(filename, info.label, b.code, info.mime, isCsv));
+        } else {
+          const bubble = document.createElement("div");
+          bubble.className = "bubble";
+          bubble.textContent = b.text;
+          content.appendChild(bubble);
+        }
+      });
+
+      if (!hasCode) {
+        const tables = extractPipeTables(msg.text || "");
+        tables.forEach((rows, ti) => {
+          fileCount++;
+          const csv = rowsToCsv(rows);
+          const filename = `ai_${safeFilePart(msg.name)}_table_${ti + 1}.csv`;
+          content.appendChild(buildFileCard(filename, "CSV 표", csv, "text/csv;charset=utf-8", true, {
+            showBody: false,
+            note: "마크다운 표를 CSV로 변환했습니다. 엑셀에서 바로 열 수 있습니다."
+          }));
+        });
+      }
+
+      if (fileCount > 0) div.classList.add("has-file");
+      div.appendChild(avatar);
+      div.appendChild(content);
     }
     chatBox.appendChild(div);
   });
@@ -439,6 +907,18 @@ function getHistoryText() {
 async function callAI(member, instruction, signal) {
   if (state.demo) {
     await waitWithSignal(600, signal);
+    const instr = String(instruction || "");
+    const wantsCsv = /(csv|엑셀|스프레드시트)/i.test(instr);
+    const wantsCode = /(html|python|파이썬|코드|스크립트|프로그램|파일)/i.test(instr);
+    if (wantsCsv) {
+      if (member.name === "요약봇") {
+        return '[데모] 요청하신 내용을 표로 정리했습니다.\n| 항목 | 내용 | 비고 |\n| --- | --- | --- |\n| 예시1 | 첫 번째 값 | 메모 |\n| 예시2 | 두 번째 값 | 메모 |';
+      }
+      return '[데모] 요청하신 표를 CSV로 만들었습니다.\n```csv\n항목,내용,비고\n예시1,첫 번째 값,메모\n예시2,두 번째 값,메모\n```';
+    }
+    if (wantsCode) {
+      return '[데모] 요청하신 코드 예시입니다.\n```html\n<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="UTF-8"><title>데모</title></head>\n<body><h1>안녕하세요!</h1></body>\n</html>\n```';
+    }
     const demos = {
       "분석가": `[데모] "${instruction.slice(0, 18)}..."에 대해 보면, 가장 중요한 건 효율성과 안정성의 균형입니다. 초기 비용은 들지만 장기적으로 유리합니다.`,
       "아이디어": `[데모] 분석가 말에 덧붙여, 처음부터 크게 시작하기보다 작은 범위로 먼저 테스트해 보면 실패 부담을 크게 줄일 수 있어요.`,
@@ -449,7 +929,7 @@ async function callAI(member, instruction, signal) {
   }
 
   const history = getHistoryText();
-  const fullPrompt = `${member.prompt}\n\n[이전 대화 (참고용 — 앞선 다른 AI의 엉뚱한 말에 휩쓸리지 말 것)]\n${history}\n\n[지금 반드시 답해야 할 사용자의 최신 질문]\n${instruction}\n\n위 [지금 반드시 답해야 할 사용자의 최신 질문]에만 집중해서 '${member.name}' 입장에서 한국어로 자연스럽게 2~4문장으로 답해라. 이전 대화는 참고만 하고, 본인 이름 머리말은 붙이지 마라.`;
+  const fullPrompt = `${member.prompt}\n\n[이전 대화 (참고용 — 앞선 다른 AI의 엉뚱한 말에 휩쓸리지 말 것)]\n${history}\n\n[지금 반드시 답해야 할 사용자의 최신 질문]\n${instruction}\n\n위 [지금 반드시 답해야 할 사용자의 최신 질문]에만 집중해서 '${member.name}' 입장에서 한국어로 자연스럽게 답해라. 일반 질문은 2~4문장으로 간결하게 답하고, 이전 대화는 참고만 하고, 본인 이름 머리말은 붙이지 마라.\n\n[파일/코드 출력 규칙]\n${FILE_OUTPUT_GUIDE}`;
 
   // Gemini direct
   if (member.provider === "gemini" && state.keys.gemini) {
@@ -561,6 +1041,7 @@ async function runRound(targets, userText) {
   if (myRunId === currentRunId) {
     currentAbortController = null;
     setGenerating(false);
+    refreshCreditsSilently();
   }
 }
 
@@ -671,8 +1152,13 @@ document.getElementById("settings-btn").onclick = () => {
   document.getElementById("openrouter-key").value = state.keys.openrouter || "";
   document.getElementById("gemini-key").value = state.keys.gemini || "";
   document.getElementById("openai-key").value = state.keys.openai || "";
+  renderCreditsInfo();
   renderMemberEditor();
   modalBackdrop.classList.add("open");
+};
+
+document.getElementById("refresh-credits-btn").onclick = () => {
+  fetchOpenRouterCredits(true);
 };
 
 document.getElementById("close-modal").onclick = () => modalBackdrop.classList.remove("open");
@@ -683,15 +1169,18 @@ document.getElementById("save-settings-btn").onclick = () => {
   state.keys.openrouter = document.getElementById("openrouter-key").value.trim();
   state.keys.gemini = document.getElementById("gemini-key").value.trim();
   state.keys.openai = document.getElementById("openai-key").value.trim();
+  creditsCache = null;
   saveState();
   renderHeader();
   renderQuickBar();
   modalBackdrop.classList.remove("open");
+  refreshCreditsSilently();
 };
 
 renderHeader();
 renderQuickBar();
 renderMessages();
+refreshCreditsSilently();
 </script>
 </body>
 </html>
