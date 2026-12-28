@@ -430,7 +430,7 @@ function renderMessages() {
 
 function getHistoryText() {
   return state.messages
-    .slice(-12)
+    .slice(-6)
     .filter(m => m.role !== "system")
     .map(m => (m.role === "user" ? `사용자: ${m.text}` : `${m.name}: ${m.text}`))
     .join("\n");
@@ -449,7 +449,7 @@ async function callAI(member, instruction, signal) {
   }
 
   const history = getHistoryText();
-  const fullPrompt = `${member.prompt}\n\n[지금까지의 단톡방 대화]\n${history}\n\n위 흐름을 읽고 '${member.name}' 입장에서 한국어로 자연스럽게 답해라. 본인 이름 머리말은 붙이지 마라.`;
+  const fullPrompt = `${member.prompt}\n\n[이전 대화 (참고용 — 앞선 다른 AI의 엉뚱한 말에 휩쓸리지 말 것)]\n${history}\n\n[지금 반드시 답해야 할 사용자의 최신 질문]\n${instruction}\n\n위 [지금 반드시 답해야 할 사용자의 최신 질문]에만 집중해서 '${member.name}' 입장에서 한국어로 자연스럽게 2~4문장으로 답해라. 이전 대화는 참고만 하고, 본인 이름 머리말은 붙이지 마라.`;
 
   // Gemini direct
   if (member.provider === "gemini" && state.keys.gemini) {
