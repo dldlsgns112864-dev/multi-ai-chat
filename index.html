@@ -270,6 +270,16 @@ white-space: nowrap; flex-shrink: 0;
 .model-badge.var { background: rgba(250,204,21,0.14); color: #fde68a; border: 1px solid rgba(250,204,21,0.35); }
 .model-more-note { font-size: 11px; color: var(--text-muted); text-align: center; padding: 6px 0 2px; }
 .model-error { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; color: #fca5a5; font-size: 12px; }
+.picker-source-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.picker-source-chips .chip { font-weight: 600; }
+.picker-source-chips .chip.active {
+border-color: var(--accent); color: #bfdbfe; background: rgba(59,130,246,0.2); font-weight: 700;
+}
+.model-badge.direct { background: rgba(139,92,246,0.18); color: #c4b5fd; border: 1px solid rgba(139,92,246,0.45); }
+.model-item-desc {
+font-size: 11px; color: var(--text-muted); line-height: 1.4;
+display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 </style>
 </head>
 <body>
@@ -357,10 +367,14 @@ white-space: nowrap; flex-shrink: 0;
 <div class="modal-backdrop" id="model-picker-backdrop">
 <div class="modal">
 <div class="modal-header">
-<h2>모델 선택</h2>
+<h2 id="model-picker-title">모델 선택</h2>
 <button class="icon-btn" id="close-model-picker" type="button">✕</button>
 </div>
 <div class="modal-body">
+<div class="picker-source-chips" role="tablist" aria-label="모델 목록 소스">
+<button type="button" class="chip" data-source="openrouter" role="tab" aria-selected="false">OpenRouter</button>
+<button type="button" class="chip" data-source="gemini" role="tab" aria-selected="false">Gemini</button>
+</div>
 <input type="text" id="model-search-input" placeholder="모델 이름/ID 검색 (gemini, gpt, claude, deepseek, free)" autocomplete="off" />
 <div class="model-filter-chips">
 <button type="button" class="chip active" data-filter="recommended">추천</button>
@@ -430,10 +444,16 @@ let creditsCache = null;
 let cachedModels = null;
 let modelsLoading = false;
 let modelsError = "";
+let cachedGeminiModels = null;
+let cachedGeminiKey = "";
+let geminiModelsLoading = false;
+let geminiModelsError = "";
 let pickerFilter = "recommended";
 let pickerSearch = "";
 let pickerMemberIdx = null;
+let pickerSource = "openrouter";
 const MODELS_URL = "https://openrouter.ai/api/v1/models";
+const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 const MAX_RENDERED_MODELS = 80;
 const MODEL_FALLBACK_FREE = { id: "openrouter/free", name: "Free Models Router", created: 0, prompt: "0", completion: "0", modality: "text->text" };
 const RECOMMENDED_MODEL_IDS = [
@@ -446,6 +466,23 @@ const RECOMMENDED_MODEL_IDS = [
   "anthropic/claude-sonnet-5.6",
   "deepseek/deepseek-v4.1-flash-1214",
   "deepseek/deepseek-v4-pro-0813"
+];
+const GEMINI_PREFERRED_IDS = [
+  "gemini-4-carbon",
+  "gemini-4-neon",
+  "gemini-helium",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite"
+];
+const GEMINI_FALLBACK_MODELS = [
+  { id: "gemini-4-carbon", name: "Gemini Carbon", description: "복잡한 소프트웨어 엔지니어링·추론·멀티모달 작업용 최상위 모델 (Gemini 4)", methods: ["generateContent"] },
+  { id: "gemini-4-neon", name: "Gemini Neon", description: "복잡한 작업을 빠르게 끝내는 프런티어급 모델 (Gemini 4)", methods: ["generateContent"] },
+  { id: "gemini-helium", name: "Gemini Helium", description: "속도와 효율이 뛰어나 대용량·일상 작업에 적합한 모델 (Gemini 4)", methods: ["generateContent"] },
+  { id: "gemini-4-hydrogen", name: "Gemini Hydrogen", description: "일상 코딩·에이전트 작업을 위한 고속 경량 모델 (Gemini 4)", methods: ["generateContent"] },
+  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", description: "안정 버전 플래시 모델 — 에이전트·복잡한 워크플로에 적합", methods: ["generateContent"] }
 ];
 const RESPONSE_TIMEOUT_MS = 20000;
 const FILE_PROMPT_CSV = "아래 내용을 엑셀에서 바로 열 수 있게 csv 코드블록으로만 만들어 줘: ";
@@ -1198,7 +1235,7 @@ function renderMemberEditor() {
       </div>
       <div class="model-input-row">
         <input type="text" data-field="model" data-idx="${idx}" value="${escapeHtml(m.model)}" placeholder="모델명" />
-        <button type="button" class="chip pick-model-btn" data-idx="${idx}" title="OpenRouter 모델 목록에서 선택">🔍 목록</button>
+        <button type="button" class="chip pick-model-btn" data-idx="${idx}" title="${m.provider === "gemini" ? "Google Gemini 모델 목록에서 선택" : "OpenRouter 모델 목록에서 선택"}">🔍 목록</button>
       </div>
       <textarea rows="2" data-field="prompt" data-idx="${idx}" placeholder="성격/역할 프롬프트">${escapeHtml(m.prompt)}</textarea>
     `;
@@ -1392,13 +1429,137 @@ function buildPickerList() {
   return freeMatches ? [freeRouter].concat(rest) : rest;
 }
 
+function getGeminiKeyForPicker() {
+  const el = document.getElementById("gemini-key");
+  const typed = el && typeof el.value === "string" ? el.value.trim() : "";
+  if (typed) return typed;
+  return state.keys && state.keys.gemini ? String(state.keys.gemini).trim() : "";
+}
+
+function normalizeGeminiModel(m) {
+  const rawName = String(m && m.name ? m.name : "");
+  const id = rawName.replace(/^models\//, "");
+  return {
+    id: id,
+    name: String(m && m.displayName ? m.displayName : id),
+    description: String(m && m.description ? m.description : ""),
+    methods: Array.isArray(m && m.supportedGenerationMethods) ? m.supportedGenerationMethods.map(String) : [],
+    inputTokenLimit: Number(m && m.inputTokenLimit) || 0,
+    outputTokenLimit: Number(m && m.outputTokenLimit) || 0
+  };
+}
+
+function parseGeminiVersion(id) {
+  const s = String(id || "").toLowerCase();
+  if (s === "gemini-helium") return 400;
+  const m = /^gemini-(\d+)(?:\.(\d+))?/.exec(s);
+  if (!m) return -1;
+  return Number(m[1]) * 100 + (Number(m[2]) || 0);
+}
+
+function isStableGeminiId(id) {
+  const s = String(id || "").toLowerCase();
+  return !/(preview|exp-|exp$|experimental|alpha|beta|latest)/.test(s);
+}
+
+const GEMINI_CHAT_EXCLUDE_RE = /(live|tts|image|audio|transcribe|omni|banana|embedding|aqa|veo|imagen|genie|lyria|robotics|computer-use|deep-research|guard|moderation)/i;
+
+function isGeminiChatModel(m) {
+  if (!m || !m.id) return false;
+  if (m.methods && m.methods.length && m.methods.indexOf("generateContent") === -1) return false;
+  return !GEMINI_CHAT_EXCLUDE_RE.test(m.id);
+}
+
+function geminiKindRank(id) {
+  const s = String(id || "").toLowerCase();
+  if (/flash(?!-lite)/.test(s)) return 0;
+  if (/pro/.test(s)) return 1;
+  if (/flash-lite/.test(s)) return 2;
+  return 3;
+}
+
+function sortGeminiModels(a, b) {
+  const va = parseGeminiVersion(a.id);
+  const vb = parseGeminiVersion(b.id);
+  if (va !== vb) return vb - va;
+  const sa = isStableGeminiId(a.id) ? 0 : 1;
+  const sb = isStableGeminiId(b.id) ? 0 : 1;
+  if (sa !== sb) return sa - sb;
+  const ka = geminiKindRank(a.id);
+  const kb = geminiKindRank(b.id);
+  if (ka !== kb) return ka - kb;
+  return String(a.id).localeCompare(String(b.id));
+}
+
+function getRecommendedGeminiModels(models) {
+  const list = models || [];
+  const byId = new Map(list.map(m => [m.id, m]));
+  const result = [];
+  const seen = new Set();
+  const add = m => {
+    if (m && m.id && !seen.has(m.id)) { seen.add(m.id); result.push(m); }
+  };
+  GEMINI_PREFERRED_IDS.forEach(id => add(byId.get(id)));
+  const stable = list
+    .filter(m => isGeminiChatModel(m) && isStableGeminiId(m.id) && /^gemini-[\d.]+-(flash|pro)(-lite)?$/i.test(m.id))
+    .sort(sortGeminiModels);
+  stable.forEach(m => { if (result.length < 10) add(m); });
+  if (result.length < 4) {
+    const previews = list
+      .filter(m => isGeminiChatModel(m) && !isStableGeminiId(m.id) && /^gemini-[\d.]+-(flash|pro)/i.test(m.id))
+      .sort(sortGeminiModels);
+    previews.forEach(m => { if (result.length < 6) add(m); });
+  }
+  if (result.length === 0) {
+    list.filter(isGeminiChatModel).sort(sortGeminiModels).slice(0, 8).forEach(add);
+  }
+  return result;
+}
+
+function getActiveGeminiModels() {
+  const key = getGeminiKeyForPicker();
+  if (!key) return GEMINI_FALLBACK_MODELS;
+  if (cachedGeminiModels && cachedGeminiKey === key) return cachedGeminiModels;
+  return [];
+}
+
+function buildGeminiPickerList() {
+  const q = pickerSearch.trim().toLowerCase();
+  const models = getActiveGeminiModels();
+  let items;
+  if (pickerFilter === "all") {
+    items = models.slice();
+  } else {
+    items = q ? models.slice() : getRecommendedGeminiModels(models);
+  }
+  items.sort(sortGeminiModels);
+
+  if (q) {
+    items = items.filter(m => (m.id + " " + m.name + " " + (m.description || "")).toLowerCase().indexOf(q) !== -1);
+    if (pickerFilter === "recommended") {
+      const recIds = new Set(getRecommendedGeminiModels(models).map(m => m.id));
+      items.sort((a, b) => {
+        const ra = recIds.has(a.id) ? 0 : 1;
+        const rb = recIds.has(b.id) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        return sortGeminiModels(a, b);
+      });
+    }
+  }
+  return items;
+}
+
 function selectModel(modelId) {
   if (pickerMemberIdx == null) return;
   const member = state.members[pickerMemberIdx];
   if (!member) return;
   member.model = modelId;
-  member.orModel = modelId;
-  member.provider = "openrouter";
+  if (pickerSource === "gemini") {
+    member.provider = "gemini";
+  } else {
+    member.orModel = modelId;
+    member.provider = "openrouter";
+  }
   closeModelPicker();
   renderMemberEditor();
 }
@@ -1408,14 +1569,30 @@ function closeModelPicker() {
   pickerMemberIdx = null;
 }
 
+function setPickerSource(source) {
+  if (source !== "gemini" && source !== "openrouter") return;
+  if (pickerSource === source) return;
+  pickerSource = source;
+  if (source === "gemini" && pickerFilter === "free") pickerFilter = "recommended";
+  renderModelList();
+  if (source === "gemini") loadGeminiModels(false);
+  else if (!cachedModels) loadOpenRouterModels(false);
+}
+
 function openModelPicker(idx) {
   pickerMemberIdx = idx;
+  const member = state.members[idx];
+  pickerSource = member && member.provider === "gemini" ? "gemini" : "openrouter";
   pickerFilter = "recommended";
   pickerSearch = "";
   modelSearchInput.value = "";
   modelPickerBackdrop.classList.add("open");
   renderModelList();
-  if (!cachedModels) loadOpenRouterModels(false);
+  if (pickerSource === "gemini") {
+    loadGeminiModels(false);
+  } else if (!cachedModels) {
+    loadOpenRouterModels(false);
+  }
 }
 
 async function loadOpenRouterModels(force) {
@@ -1443,27 +1620,100 @@ async function loadOpenRouterModels(force) {
   }
 }
 
+async function loadGeminiModels(force) {
+  const key = getGeminiKeyForPicker();
+  if (geminiModelsLoading) return;
+  if (!key) {
+    geminiModelsError = "";
+    renderModelList();
+    return;
+  }
+  if (!force && cachedGeminiModels && cachedGeminiKey === key) {
+    renderModelList();
+    return;
+  }
+  geminiModelsLoading = true;
+  geminiModelsError = "";
+  renderModelList();
+  try {
+    let pageToken = "";
+    let raw = [];
+    for (let page = 0; page < 5; page++) {
+      const url = `${GEMINI_MODELS_URL}?key=${encodeURIComponent(key)}` + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+      const res = await fetch(url);
+      let json = null;
+      try { json = await res.json(); } catch (parseErr) { json = null; }
+      if (!res.ok) {
+        const apiMsg = json && json.error && json.error.message ? String(json.error.message) : "";
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          throw new Error(apiMsg ? `API 키를 확인하세요 (${apiMsg})` : `API 키를 확인하세요 (HTTP ${res.status})`);
+        }
+        throw new Error(apiMsg || `HTTP ${res.status}`);
+      }
+      if (json && Array.isArray(json.models)) raw = raw.concat(json.models);
+      pageToken = json && json.nextPageToken ? String(json.nextPageToken) : "";
+      if (!pageToken) break;
+    }
+    const models = raw.map(normalizeGeminiModel).filter(m => m.id && m.methods.indexOf("generateContent") !== -1);
+    const seen = new Set();
+    const unique = [];
+    models.forEach(m => {
+      if (!seen.has(m.id)) { seen.add(m.id); unique.push(m); }
+    });
+    if (unique.length === 0) throw new Error("generateContent 지원 모델이 없습니다");
+    cachedGeminiModels = unique;
+    cachedGeminiKey = key;
+  } catch (e) {
+    cachedGeminiModels = null;
+    cachedGeminiKey = "";
+    geminiModelsError = e && e.message ? e.message : "네트워크 오류";
+  } finally {
+    geminiModelsLoading = false;
+    renderModelList();
+  }
+}
+
 function renderModelList() {
   if (!modelListEl || !modelPickerStatusEl) return;
+  const isGemini = pickerSource === "gemini";
+  const geminiKey = isGemini ? getGeminiKeyForPicker() : "";
+  const loading = isGemini ? geminiModelsLoading : modelsLoading;
+  const error = isGemini ? (geminiKey ? geminiModelsError : "") : modelsError;
+
+  const titleEl = document.getElementById("model-picker-title");
+  if (titleEl) titleEl.textContent = isGemini ? "Google Gemini 모델 선택" : "OpenRouter 모델 선택";
+  document.querySelectorAll("#model-picker-backdrop .picker-source-chips .chip").forEach(btn => {
+    const active = btn.dataset.source === pickerSource;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
   document.querySelectorAll("#model-picker-backdrop .model-filter-chips .chip").forEach(btn => {
+    if (btn.dataset.filter === "free") btn.hidden = isGemini;
     btn.classList.toggle("active", btn.dataset.filter === pickerFilter);
   });
+  modelSearchInput.placeholder = isGemini
+    ? "Gemini 모델 이름/ID 검색 (flash, pro, gemini-4-carbon)"
+    : "모델 이름/ID 검색 (gemini, gpt, claude, deepseek, free)";
 
-  const items = buildPickerList();
+  const items = isGemini ? buildGeminiPickerList() : buildPickerList();
   const total = items.length;
   const shown = items.slice(0, MAX_RENDERED_MODELS);
   const q = pickerSearch.trim();
+  const fallbackMode = isGemini && !geminiKey;
 
   let status = "";
-  if (modelsLoading) {
-    status = "OpenRouter 모델 목록을 불러오는 중...";
-  } else if (!modelsError) {
+  if (loading) {
+    status = isGemini ? "Google Gemini 모델 목록을 불러오는 중..." : "OpenRouter 모델 목록을 불러오는 중...";
+  } else if (fallbackMode) {
+    status = "위 Google AI Studio (Gemini) API 키를 먼저 입력하면 실시간 목록을 불러옵니다. · 아래는 대표 Gemini 추천 ID입니다.";
+  } else if (!error) {
     if (q) {
       status = `검색 결과 ${total}개`;
     } else {
       const label = pickerFilter === "free" ? "무료 모델" : (pickerFilter === "all" ? "전체 모델" : "추천 모델");
       status = `${label} ${total}개`;
       if (pickerFilter === "all") status += " · 최신순";
+      if (isGemini) status += " · generateContent 지원";
     }
     if (total > MAX_RENDERED_MODELS) {
       status += ` · 상위 ${MAX_RENDERED_MODELS}개 표시`;
@@ -1477,7 +1727,8 @@ function renderModelList() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "model-item";
-    const current = pickerMemberIdx != null && state.members[pickerMemberIdx] && state.members[pickerMemberIdx].model === m.id;
+    const current = pickerMemberIdx != null && state.members[pickerMemberIdx] && state.members[pickerMemberIdx].model === m.id &&
+      (state.members[pickerMemberIdx].provider === "gemini") === isGemini;
     if (current) btn.classList.add("current");
 
     const top = document.createElement("div");
@@ -1485,7 +1736,7 @@ function renderModelList() {
     const nameEl = document.createElement("span");
     nameEl.className = "model-item-name";
     nameEl.textContent = m.name || m.id;
-    const badge = getModelBadge(m);
+    const badge = isGemini ? { cls: "direct", text: "Gemini 직접" } : getModelBadge(m);
     const badgeEl = document.createElement("span");
     badgeEl.className = "model-badge " + badge.cls;
     badgeEl.textContent = badge.text;
@@ -1498,34 +1749,52 @@ function renderModelList() {
 
     btn.appendChild(top);
     btn.appendChild(idEl);
+    if (isGemini && m.description) {
+      const descEl = document.createElement("div");
+      descEl.className = "model-item-desc";
+      descEl.textContent = m.description;
+      btn.appendChild(descEl);
+    }
     btn.onclick = () => selectModel(m.id);
     modelListEl.appendChild(btn);
   });
 
-  if (!modelsLoading && !modelsError && total === 0) {
+  if (!loading && !error && total === 0) {
     const empty = document.createElement("div");
     empty.className = "note";
     empty.textContent = "조건에 맞는 모델이 없습니다. 다른 검색어를 입력해 보세요.";
     modelListEl.appendChild(empty);
   }
 
-  if (!modelsLoading && !modelsError && total > MAX_RENDERED_MODELS) {
+  if (!loading && !error && total > MAX_RENDERED_MODELS) {
     const more = document.createElement("div");
     more.className = "model-more-note";
     more.textContent = `총 ${total}개 중 상위 ${MAX_RENDERED_MODELS}개만 표시 중입니다. 검색어로 좁혀 보세요.`;
     modelListEl.appendChild(more);
   }
 
-  if (modelsError) {
+  if (fallbackMode && !loading && total > 0) {
+    const fallbackNote = document.createElement("div");
+    fallbackNote.className = "model-more-note";
+    fallbackNote.textContent = "키를 입력하면 계정에서 사용 가능한 모델만 실시간으로 표시됩니다.";
+    modelListEl.appendChild(fallbackNote);
+  }
+
+  if (error) {
     const err = document.createElement("div");
     err.className = "model-error";
     const errText = document.createElement("span");
-    errText.textContent = `⚠️ 모델 목록을 불러오지 못했습니다 (${modelsError})`;
+    errText.textContent = isGemini
+      ? `⚠️ Google Gemini 모델 목록을 불러오지 못했습니다 (${error})`
+      : `⚠️ 모델 목록을 불러오지 못했습니다 (${error})`;
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
     retryBtn.className = "chip";
     retryBtn.textContent = "다시 불러오기";
-    retryBtn.onclick = () => loadOpenRouterModels(true);
+    retryBtn.onclick = () => {
+      if (isGemini) loadGeminiModels(true);
+      else loadOpenRouterModels(true);
+    };
     err.appendChild(errText);
     err.appendChild(retryBtn);
     modelListEl.appendChild(err);
@@ -1542,6 +1811,10 @@ document.querySelectorAll("#model-picker-backdrop .model-filter-chips .chip").fo
     pickerFilter = btn.dataset.filter;
     renderModelList();
   };
+});
+
+document.querySelectorAll("#model-picker-backdrop .picker-source-chips .chip").forEach(btn => {
+  btn.onclick = () => setPickerSource(btn.dataset.source);
 });
 
 document.getElementById("close-model-picker").onclick = closeModelPicker;
