@@ -234,7 +234,10 @@ border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 
 <div style="border-top:1px solid var(--border); padding-top:10px;">
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
 <strong style="font-size:13px;">AI 멤버 목록</strong>
+<div style="display:flex;gap:6px;">
+<button class="chip" id="all-free-btn">무료 모델로 일괄 변경</button>
 <button class="chip" id="add-member-btn">+ AI 추가</button>
+</div>
 </div>
 <div id="member-list" style="display:flex;flex-direction:column;gap:8px;"></div>
 </div>
@@ -253,18 +256,18 @@ const DEFAULT_MEMBERS = [
     id: "gemini",
     name: "분석가",
     emoji: "🔵",
-    provider: "gemini",
-    model: "gemini-2.5-flash",
-    orModel: "google/gemini-2.5-flash",
+    provider: "openrouter",
+    model: "openrouter/free",
+    orModel: "openrouter/free",
     prompt: "너는 논리적이고 객관적인 AI 분석가다. 핵심 사실과 장단점을 간결하게 정리해서 2~4문장으로 답해라."
   },
   {
     id: "gpt",
     name: "아이디어",
     emoji: "🟢",
-    provider: "openai",
-    model: "gpt-4o-mini",
-    orModel: "openai/gpt-4o-mini",
+    provider: "openrouter",
+    model: "openrouter/free",
+    orModel: "openrouter/free",
     prompt: "너는 창의적이고 실용적인 아이디어 뱅크다. 앞선 의견에 덧붙여 새로운 대안이나 팁을 2~4문장으로 제시해라."
   },
   {
@@ -272,17 +275,17 @@ const DEFAULT_MEMBERS = [
     name: "비평가",
     emoji: "🟠",
     provider: "openrouter",
-    model: "anthropic/claude-3.5-sonnet",
-    orModel: "anthropic/claude-3.5-sonnet",
+    model: "openrouter/free",
+    orModel: "openrouter/free",
     prompt: "너는 날카로운 비평가다. 앞선 대화의 허점, 숨은 비용, 리스크를 2~3문장으로 콕 집어 반론해라."
   },
   {
     id: "summary",
     name: "요약봇",
     emoji: "🟣",
-    provider: "gemini",
-    model: "gemini-2.5-flash",
-    orModel: "google/gemini-2.5-flash",
+    provider: "openrouter",
+    model: "openrouter/free",
+    orModel: "openrouter/free",
     prompt: "너는 요약 전문가다. 방금 오간 대화 내용을 종합해 한 줄 결론과 핵심 포인트 2개로 깔끔하게 정리해라."
   }
 ];
@@ -434,7 +437,7 @@ async function callAI(member, instruction) {
         "Authorization": `Bearer ${state.keys.openrouter}`
       },
       body: JSON.stringify({
-        model: member.orModel || member.model,
+        model: member.provider === "openrouter" ? member.model : (member.orModel || member.model),
         messages: [{ role: "user", content: fullPrompt }]
       })
     });
@@ -534,22 +537,29 @@ function renderMemberEditor() {
     };
   });
   list.querySelectorAll("input, select, textarea").forEach(el => {
-    el.addEventListener("input", () => {
+    const syncField = () => {
       const idx = Number(el.dataset.idx);
       const field = el.dataset.field;
       if (state.members[idx]) {
         state.members[idx][field] = el.value;
+        if (field === "model") {
+          state.members[idx].orModel = el.value;
+        }
       }
-    });
-    el.addEventListener("change", () => {
-      const idx = Number(el.dataset.idx);
-      const field = el.dataset.field;
-      if (state.members[idx]) {
-        state.members[idx][field] = el.value;
-      }
-    });
+    };
+    el.addEventListener("input", syncField);
+    el.addEventListener("change", syncField);
   });
 }
+
+document.getElementById("all-free-btn").onclick = () => {
+  state.members.forEach(m => {
+    m.provider = "openrouter";
+    m.model = "openrouter/free";
+    m.orModel = "openrouter/free";
+  });
+  renderMemberEditor();
+};
 
 document.getElementById("add-member-btn").onclick = () => {
   state.members.push({
@@ -557,8 +567,8 @@ document.getElementById("add-member-btn").onclick = () => {
     name: "새AI",
     emoji: "🤖",
     provider: "openrouter",
-    model: "deepseek/deepseek-chat",
-    orModel: "deepseek/deepseek-chat",
+    model: "openrouter/free",
+    orModel: "openrouter/free",
     prompt: "너는 친절하고 현실적인 조언자다. 핵심만 2~3문장으로 답해라."
   });
   renderMemberEditor();
