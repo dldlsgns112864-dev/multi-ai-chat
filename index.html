@@ -542,7 +542,6 @@ const GEMINI_FALLBACK_MODELS = [
   { id: "gemini-4-hydrogen", name: "Gemini Hydrogen", description: "일상 코딩·에이전트 작업을 위한 고속 경량 모델 (Gemini 4)", methods: ["generateContent"] },
   { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", description: "안정 버전 플래시 모델 — 에이전트·복잡한 워크플로에 적합", methods: ["generateContent"] }
 ];
-const RESPONSE_TIMEOUT_MS = 20000;
 const MAX_ATTACHMENTS = 4;
 const MAX_ATTACHMENT_TEXT_CHARS = 30000;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
@@ -1534,35 +1533,18 @@ async function runRound(targets, userText, attachments) {
     chatBox.appendChild(typingDiv);
     chatBox.scrollTop = chatBox.scrollHeight;
 
-    const memberController = new AbortController();
-    let timedOut = false;
-    const onRoundAbort = () => memberController.abort();
-    if (controller.signal.aborted) memberController.abort();
-    else controller.signal.addEventListener("abort", onRoundAbort, { once: true });
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      memberController.abort();
-    }, RESPONSE_TIMEOUT_MS);
-
+    // 자동 타임아웃 없음 — 응답이 아무리 오래 걸려도 사용자가 ⏹ 중단을 누를 때까지 기다립니다.
     try {
-      const reply = await callAI(m, userText, memberController.signal, attachments);
-      clearTimeout(timeoutId);
-      controller.signal.removeEventListener("abort", onRoundAbort);
+      const reply = await callAI(m, userText, controller.signal, attachments);
       if (myRunId !== currentRunId) return;
       typingDiv.remove();
       state.messages.push({ role: "ai", name: m.name, emoji: m.emoji, model: m.model, text: reply });
       saveState();
       renderMessages();
     } catch (err) {
-      clearTimeout(timeoutId);
-      controller.signal.removeEventListener("abort", onRoundAbort);
       if (myRunId !== currentRunId) return;
       typingDiv.remove();
-      if (timedOut) {
-        state.messages.push({ role: "system", text: `⚠️ ${m.name} 응답 시간 초과(20초)` });
-      } else {
-        state.messages.push({ role: "system", text: `⚠️ ${m.name} 오류: ${err.message}` });
-      }
+      state.messages.push({ role: "system", text: `⚠️ ${m.name} 오류: ${err.message}` });
       saveState();
       renderMessages();
     }
