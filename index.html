@@ -10,7 +10,7 @@
 <link rel="icon" type="image/svg+xml" href="./icon.svg" />
 <link rel="apple-touch-icon" href="./icon-192.png" />
 <title>멀티 AI 단톡방</title>
-<script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <style>
 :root {
 --bg: #0f1115;
@@ -1672,18 +1672,70 @@ function parseCsvText(text) {
   return rows;
 }
 
-function toExcelCellValue(raw) {
+const XLSX_STYLE = {
+  headerFill: "FF1B4F72",
+  totalFill: "FFD6EAF8",
+  zebraA: "FFFFFFFF",
+  zebraB: "FFF8FBFD",
+  borderColor: "FFCBD5E1",
+  headerText: "FFFFFFFF"
+};
+
+function excelThinBorder() {
+  const side = { style: "thin", color: { rgb: XLSX_STYLE.borderColor } };
+  return { top: side, bottom: side, left: side, right: side };
+}
+
+function normalizeExcelFormula(rawStr) {
+  const s = String(rawStr == null ? "" : rawStr).trim();
+  if (!s.startsWith("=") || s.length <= 1) return "";
+  let body = s.slice(1).replace(/^\s+/, "");
+  // AI가 가끔 내는 '=%SUM(...)' 같은 % 접두 오타를 조용히 보정
+  if (/^%[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(body)) body = body.slice(1);
+  if (!body || !/[A-Za-z0-9]/.test(body)) return "";
+  if (/^\d{4}[-./]\d{1,2}[-./]\d{1,2}$/.test(body)) return "";
+  if (!/^[A-Za-z0-9_$'"(+-]/.test(body)) return "";
+  // 따옴표 밖의 한글은 일반 텍스트일 가능성이 크므로 수식으로 저장하지 않는다 (예: '=비고', '=SUM(...) 오타')
+  let inQuote = false;
+  let hasRawKorean = false;
+  for (const ch of body) {
+    if (ch === "'") { inQuote = !inQuote; continue; }
+    if (!inQuote && /[\uAC00-\uD7A3\u3131-\u318E]/.test(ch)) { hasRawKorean = true; break; }
+  }
+  if (hasRawKorean) return "";
+  // 수식 형태 검증: 함수 호출, 셀 참조, 연산자·괄호 중 하나 이상 포함해야 수식으로 저장
+  const hasFuncCall = /^[A-Za-z_][A-Za-z0-9_.]*\s*\(/.test(body);
+  const hasCellRef = /\$?[A-Za-z]{1,3}\$?\d+/.test(body);
+  const hasFormulaOp = /[()+\-*/^&=<>!:%]/.test(body);
+  if (!hasFuncCall && !hasCellRef && !hasFormulaOp) return "";
+  return "=" + body;
+}
+
+function parseExcelCell(raw) {
   const rawStr = String(raw == null ? "" : raw);
   const s = rawStr.trim();
-  if (!s) return "";
+  if (!s) return { t: "s", v: "" };
+  const formula = normalizeExcelFormula(s);
+  if (formula) return { t: "f", f: formula.slice(1) };
   // 천 단위 콤마가 있는 숫자(예: 1,234,567)는 콤마를 제거해 숫자로 변환
   const plain = s.replace(/,/g, "");
   // 앞자리 0이 있는 값(우편번호·전화번호·코드 등)과 16자리 이상 정밀도 손실 위험 값은 문자열 유지
   if (/^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(plain)) {
     const n = Number(plain);
-    if (isFinite(n)) return n;
+    if (isFinite(n)) return { t: "n", v: n };
   }
-  return rawStr;
+  return { t: "s", v: rawStr };
+}
+
+function toExcelCellValue(raw) {
+  const cell = parseExcelCell(raw);
+  if (cell.t === "f") return "=" + cell.f;
+  return cell.t === "n" ? cell.v : (cell.v == null ? "" : cell.v);
+}
+
+function isExcelSummaryRow(row) {
+  const head = (row || []).slice(0, 2).map(v => String(v == null ? "" : v)).join(" ");
+  return /합계|소계|총계|총\s*예상/.test(head);
 }
 
 function displayWidth(str) {
@@ -1696,22 +1748,263 @@ function displayWidth(str) {
 }
 
 function buildXlsxWorksheet(rows) {
-  const aoa = rows.map(r => r.map(toExcelCellValue));
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  const colCount = aoa.reduce((m, r) => Math.max(m, r.length), 0);
-  const widths = [];
+  const parsed = rows.map(r => (Array.isArray(r) ? r : [r]).map(parseExcelCell));
+  const colCount = parsed.reduce((m, r) => Math.max(m, r.length), 0);
+  const rowCount = parsed.length;
+  const colWidths = [];
   for (let c = 0; c < colCount; c++) {
-    let maxW = 8;
-    for (let r = 0; r < aoa.length; r++) {
-      const v = aoa[r][c];
-      const text = v == null ? "" : String(v);
+    let maxW = 10;
+    for (let r = 0; r < rowCount; r++) {
+      const cell = parsed[r][c];
+      const text = !cell ? "" : (cell.t === "f" ? "=" + cell.f : String(cell.v == null ? "" : cell.v));
       const w = displayWidth(text) + (r === 0 ? 4 : 2);
       if (w > maxW) maxW = w;
     }
-    widths.push({ wch: Math.min(maxW, 60) });
+    colWidths.push(Math.max(10, Math.min(50, maxW)));
   }
-  ws["!cols"] = widths;
+
+  const ws = { "!cols": colWidths.map(wch => ({ wch })) };
+  const thin = excelThinBorder();
+  const rowHeights = [];
+
+  for (let r = 0; r < rowCount; r++) {
+    const isHeader = r === 0;
+    const isTotal = !isHeader && isExcelSummaryRow(rows[r]);
+    let maxLines = 1;
+    for (let c = 0; c < colCount; c++) {
+      const parsedCell = parsed[r][c] || { t: "s", v: "" };
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const alignment = { vertical: "center", wrapText: true };
+      const style = {
+        font: { sz: 10 },
+        fill: { patternType: "solid", fgColor: { rgb: "" } },
+        alignment,
+        border: thin
+      };
+      const text = parsedCell.t === "f" ? "=" + parsedCell.f : String(parsedCell.v == null ? "" : parsedCell.v);
+
+      if (isHeader) {
+        style.font = { sz: 10, bold: true, color: { rgb: XLSX_STYLE.headerText } };
+        style.fill.fgColor.rgb = XLSX_STYLE.headerFill;
+        alignment.horizontal = "center";
+      } else if (isTotal) {
+        style.font = { sz: 10, bold: true };
+        style.fill.fgColor.rgb = XLSX_STYLE.totalFill;
+      } else {
+        style.fill.fgColor.rgb = r % 2 === 1 ? XLSX_STYLE.zebraA : XLSX_STYLE.zebraB;
+      }
+
+      const outCell = { s: style };
+      if (parsedCell.t === "n") {
+        outCell.t = "n";
+        outCell.v = parsedCell.v;
+        outCell.z = Number.isInteger(parsedCell.v) ? "#,##0" : "#,##0.##";
+        if (!isHeader) alignment.horizontal = "right";
+      } else if (parsedCell.t === "f") {
+        outCell.t = "n";
+        outCell.f = parsedCell.f;
+        outCell.z = /[\/.]/.test(parsedCell.f) ? "#,##0.##" : "#,##0";
+        alignment.horizontal = "right";
+      } else {
+        outCell.t = "s";
+        outCell.v = parsedCell.v;
+      }
+      ws[addr] = outCell;
+
+      if (text) {
+        const usable = Math.max(4, colWidths[c] - 2);
+        const lines = text.split(/\r?\n/).reduce((sum, part) => sum + Math.max(1, Math.ceil(displayWidth(part) / usable)), 0);
+        if (lines > maxLines) maxLines = lines;
+      }
+    }
+    rowHeights.push({ hpt: isHeader ? 26 : Math.max(20, maxLines <= 1 ? 20 : maxLines * 18 + 4) });
+  }
+
+  ws["!rows"] = rowHeights;
+  ws["!ref"] = XLSX.utils.encode_range({
+    s: { r: 0, c: 0 },
+    e: { r: Math.max(0, rowCount - 1), c: Math.max(0, colCount - 1) }
+  });
   return ws;
+}
+
+const XLSX_CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function xlsxCrc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = XLSX_CRC32_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function xlsxPumpBytes(bytes, StreamCtor, format) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new StreamCtor(format));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// xl/workbook.xml에 bookViews(activeTab)와 calcPr(fullCalcOnLoad)를 주입한다.
+// xlsx-js-style(SheetJS 0.18.5)의 xlsx writer가 이 두 요소를 출력하지 않기 때문에 생성된 ZIP을 직접 패치한다.
+async function injectXlsxWorkbookOptions(rawData) {
+  const u8 = rawData instanceof Uint8Array ? rawData : new Uint8Array(rawData);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return null;
+  const totalEntries = dv.getUint16(eocd + 10, true);
+  const cdOffset = dv.getUint32(eocd + 16, true);
+  if (cdOffset === 0xFFFFFFFF || totalEntries === 0xFFFF) return null;
+  const entries = [];
+  let p = cdOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) return null;
+    const method = dv.getUint16(p + 10, true);
+    const crc = dv.getUint32(p + 16, true);
+    const compSize = dv.getUint32(p + 20, true);
+    const uncompSize = dv.getUint32(p + 24, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const localOff = dv.getUint32(p + 42, true);
+    if (localOff + 30 > u8.length || dv.getUint32(localOff, true) !== 0x04034b50) return null;
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+    const lNameLen = dv.getUint16(localOff + 26, true);
+    const lExtraLen = dv.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (method !== 0 && method !== 8) return null;
+    entries.push({ name, method, crc, uncompSize, raw: u8.subarray(dataStart, dataStart + compSize) });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  const wbEntry = entries.find(e => e.name === "xl/workbook.xml");
+  if (!wbEntry) return null;
+  const decoder = new TextDecoder("utf-8");
+  const encoder = new TextEncoder();
+  const wbBytes = wbEntry.method === 0 ? wbEntry.raw : await xlsxPumpBytes(wbEntry.raw, DecompressionStream, "deflate-raw");
+  let wbXml = decoder.decode(wbBytes);
+  let changed = false;
+  if (!/<calcPr\b/.test(wbXml)) {
+    if (wbXml.includes("</workbook>")) {
+      wbXml = wbXml.replace("</workbook>", '<calcPr calcId="191029" calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/></workbook>');
+      changed = true;
+    }
+  }
+  if (!/<bookViews\b/.test(wbXml)) {
+    if (wbXml.includes("</workbookPr>")) {
+      wbXml = wbXml.replace("</workbookPr>", '</workbookPr><bookViews><workbookView activeTab="0"/></bookViews>');
+      changed = true;
+    } else if (wbXml.includes("<sheets>")) {
+      wbXml = wbXml.replace("<sheets>", '<bookViews><workbookView activeTab="0"/></bookViews><sheets>');
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  const newWbBytes = encoder.encode(wbXml);
+  const newWbComp = await xlsxPumpBytes(newWbBytes, CompressionStream, "deflate-raw");
+  wbEntry.method = 8;
+  wbEntry.crc = xlsxCrc32(newWbBytes);
+  wbEntry.uncompSize = newWbBytes.length;
+  wbEntry.raw = newWbComp;
+
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBytes = encoder.encode(e.name);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const ldv = new DataView(local.buffer);
+    ldv.setUint32(0, 0x04034b50, true);
+    ldv.setUint16(4, 20, true);
+    ldv.setUint16(6, 0x0800, true);
+    ldv.setUint16(8, e.method, true);
+    ldv.setUint16(10, 0, true);
+    ldv.setUint16(12, 0x0021, true);
+    ldv.setUint32(14, e.crc, true);
+    ldv.setUint32(18, e.raw.length, true);
+    ldv.setUint32(22, e.uncompSize, true);
+    ldv.setUint16(26, nameBytes.length, true);
+    ldv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    chunks.push(local, e.raw);
+    central.push({ nameBytes, method: e.method, crc: e.crc, compSize: e.raw.length, uncompSize: e.uncompSize, offset });
+    offset += local.length + e.raw.length;
+  }
+  const cdParts = [];
+  let cdSize = 0;
+  for (const e of central) {
+    const h = new Uint8Array(46 + e.nameBytes.length);
+    const hdv = new DataView(h.buffer);
+    hdv.setUint32(0, 0x02014b50, true);
+    hdv.setUint16(4, 20, true);
+    hdv.setUint16(6, 20, true);
+    hdv.setUint16(8, 0x0800, true);
+    hdv.setUint16(10, e.method, true);
+    hdv.setUint16(12, 0, true);
+    hdv.setUint16(14, 0x0021, true);
+    hdv.setUint32(16, e.crc, true);
+    hdv.setUint32(20, e.compSize, true);
+    hdv.setUint32(24, e.uncompSize, true);
+    hdv.setUint16(28, e.nameBytes.length, true);
+    hdv.setUint16(30, 0, true);
+    hdv.setUint16(32, 0, true);
+    hdv.setUint16(34, 0, true);
+    hdv.setUint16(36, 0, true);
+    hdv.setUint32(38, 0, true);
+    hdv.setUint32(42, e.offset, true);
+    h.set(e.nameBytes, 46);
+    cdParts.push(h);
+    cdSize += h.length;
+  }
+  const eocdBytes = new Uint8Array(22);
+  const edv = new DataView(eocdBytes.buffer);
+  edv.setUint32(0, 0x06054b50, true);
+  edv.setUint16(4, 0, true);
+  edv.setUint16(6, 0, true);
+  edv.setUint16(8, central.length, true);
+  edv.setUint16(10, central.length, true);
+  edv.setUint32(12, cdSize, true);
+  edv.setUint32(16, offset, true);
+  edv.setUint16(20, 0, true);
+  const total = new Uint8Array(offset + cdSize + 22);
+  let pos = 0;
+  for (const part of chunks.concat(cdParts, [eocdBytes])) { total.set(part, pos); pos += part.length; }
+  return total.buffer;
+}
+
+function saveArrayBufferAsFile(buf, filename) {
+  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function writeWorkbookFile(wb, filename) {
+  // 가능하면 xl/workbook.xml에 fullCalcOnLoad·activeTab을 주입하고, 실패하면 기본 저장으로 폴백
+  try {
+    if (typeof CompressionStream !== "undefined" && typeof DecompressionStream !== "undefined") {
+      const raw = XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
+      let patched = null;
+      try { patched = await injectXlsxWorkbookOptions(raw); } catch (e) { patched = null; }
+      saveArrayBufferAsFile(patched || raw, filename);
+      return;
+    }
+  } catch (e) {
+    // 아래 라이브러리 기본 저장으로 폴백
+  }
+  XLSX.writeFile(wb, filename);
 }
 
 function sanitizeSheetName(name, used) {
@@ -1728,7 +2021,7 @@ function sanitizeSheetName(name, used) {
   return s;
 }
 
-function exportSheetsToXlsx(sheets, filename) {
+async function exportSheetsToXlsx(sheets, filename) {
   if (!window.XLSX) return false;
   const wb = XLSX.utils.book_new();
   const used = new Set();
@@ -1736,7 +2029,8 @@ function exportSheetsToXlsx(sheets, filename) {
     const ws = buildXlsxWorksheet(s.rows);
     XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(s.name || `시트${i + 1}`, used));
   });
-  XLSX.writeFile(wb, filename);
+  wb.Workbook = { Views: [{ activeTab: 0 }], CalcPr: { fullCalcOnLoad: true } };
+  await writeWorkbookFile(wb, filename);
   return true;
 }
 
@@ -1838,11 +2132,18 @@ function buildFileCard(filename, label, content, mime, addBom, opts) {
       try {
         const prev = card.querySelector(".file-note.excel-note");
         if (prev) prev.remove();
-        exportRowsToXlsx(rows, options.xlsxFilename);
-        if (!xlsxBtn.dataset.label) xlsxBtn.dataset.label = xlsxBtn.textContent;
-        xlsxBtn.textContent = "✅ 저장됨";
-        clearTimeout(xlsxBtn._xlsxTimer);
-        xlsxBtn._xlsxTimer = setTimeout(() => { xlsxBtn.textContent = xlsxBtn.dataset.label; }, 1500);
+        Promise.resolve(exportRowsToXlsx(rows, options.xlsxFilename)).then(ok => {
+          if (!ok) {
+            showCardErrorNote(card, XLSX_LOAD_ERROR_MSG);
+            return;
+          }
+          if (!xlsxBtn.dataset.label) xlsxBtn.dataset.label = xlsxBtn.textContent;
+          xlsxBtn.textContent = "✅ 저장됨";
+          clearTimeout(xlsxBtn._xlsxTimer);
+          xlsxBtn._xlsxTimer = setTimeout(() => { xlsxBtn.textContent = xlsxBtn.dataset.label; }, 1500);
+        }).catch(e => {
+          showCardErrorNote(card, "엑셀 변환 실패: " + (e && e.message ? e.message : e));
+        });
       } catch (e) {
         showCardErrorNote(card, "엑셀 변환 실패: " + (e && e.message ? e.message : e));
       }
@@ -1986,9 +2287,18 @@ function renderMessages() {
             return;
           }
           try {
-            exportSheetsToXlsx(sheets, `ai_${safeFilePart(msg.name)}_all.xlsx`);
-            mergeNote.classList.remove("error");
-            mergeNote.textContent = `시트 ${sheets.length}개를 ai_${safeFilePart(msg.name)}_all.xlsx로 저장했습니다.`;
+            Promise.resolve(exportSheetsToXlsx(sheets, `ai_${safeFilePart(msg.name)}_all.xlsx`)).then(ok => {
+              if (!ok) {
+                mergeNote.textContent = XLSX_LOAD_ERROR_MSG;
+                mergeNote.classList.add("error");
+                return;
+              }
+              mergeNote.classList.remove("error");
+              mergeNote.textContent = `시트 ${sheets.length}개를 ai_${safeFilePart(msg.name)}_all.xlsx로 저장했습니다.`;
+            }).catch(e => {
+              mergeNote.textContent = "엑셀 변환 실패: " + (e && e.message ? e.message : e);
+              mergeNote.classList.add("error");
+            });
           } catch (e) {
             mergeNote.textContent = "엑셀 변환 실패: " + (e && e.message ? e.message : e);
             mergeNote.classList.add("error");
