@@ -2259,7 +2259,10 @@ document.getElementById("reset-usage-btn").onclick = () => {
   }
   if (!confirm("오늘 토큰 사용량 기록을 초기화할까요?")) return;
   delete store[dateKey];
-  try { localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(store)); } catch (e) {}
+  try {
+    if (Object.keys(store).length === 0) localStorage.removeItem(USAGE_STORAGE_KEY);
+    else localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(store));
+  } catch (e) {}
   updateHeaderStatus();
   renderUsageInfo();
 };
