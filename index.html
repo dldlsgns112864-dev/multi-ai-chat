@@ -372,6 +372,16 @@ border-color: var(--accent); color: #bfdbfe; background: rgba(59,130,246,0.2); f
 font-size: 11px; color: var(--text-muted); line-height: 1.4;
 display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+
+/* Cloudflare Worker 백그라운드 서버 설정 */
+#worker-url {
+width: 100%; background: var(--surface); border: 1px solid var(--border);
+color: var(--text); border-radius: 10px; padding: 9px 11px; font-size: 13px; outline: none;
+}
+#worker-url::placeholder { color: #6b7280; }
+.worker-status { font-size: 11px; line-height: 1.45; color: var(--text-muted); }
+.worker-status.ok { color: #86efac; }
+.worker-status.err { color: #fca5a5; }
 </style>
 </head>
 <body>
@@ -441,6 +451,17 @@ display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overf
 <input type="password" id="openai-key" placeholder="sk-..." />
 </div>
 
+<div class="credit-card" id="worker-server-card">
+<div class="credit-head">
+<strong style="font-size:13px;">☁️ 백그라운드 서버 (Cloudflare Worker URL)</strong>
+<button type="button" class="chip" id="worker-test-btn">연결 테스트</button>
+</div>
+<div class="worker-test-row">
+<input type="url" id="worker-url" placeholder="https://multi-ai-chat-worker.내계정.workers.dev" autocomplete="off" spellcheck="false" />
+</div>
+<div id="worker-status" class="worker-status">비워 두면 기존처럼 브라우저에서 직접 호출 · 입력하면 화면을 꺼도 끝까지 실행합니다. (데모 모드에서는 사용 안 함)</div>
+</div>
+
 <div class="credit-card">
 <div class="credit-head">
 <strong style="font-size:13px;">💳 OpenRouter 크레딧 / 사용량</strong>
@@ -478,7 +499,7 @@ display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overf
 </div>
 
 <div class="note">
-※ 입력한 API 키와 대화 내용은 외부 서버로 전송되지 않고 내 기기 브라우저에만 저장됩니다.
+※ 입력한 API 키와 대화 내용은 내 기기 브라우저에 저장됩니다. ☁️ 백그라운드 서버 URL을 입력한 경우에만 작업 처리 중 해당 Worker로 API 키·대화·첨부가 전송되며, 서버에서는 작업 종료 시 바로 삭제됩니다.
 </div>
 <button class="save-btn" id="save-settings-btn">설정 저장하기</button>
 </div>
@@ -616,15 +637,30 @@ const DEFAULT_MEMBERS = [
 
 const STORAGE_KEY = "multi_ai_chat_v1";
 const USAGE_STORAGE_KEY = "multi_ai_chat_usage_v1";
+const ACTIVE_JOB_KEY = "multi_ai_chat_active_job_v1";
+const DEFAULT_WORKER_URL = "https://multi-ai-chat-worker.dldlsgns112864.workers.dev";
+const WORKER_HELP_TEXT = "비워 두면 기존처럼 브라우저에서 직접 호출 · 입력하면 화면을 꺼도 끝까지 실행합니다. (데모 모드에서는 사용 안 함)";
 const USAGE_PROVIDERS = ["openrouter", "gemini", "openai"];
 let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || {
   demo: true,
   keys: { openrouter: "", gemini: "", openai: "" },
   members: DEFAULT_MEMBERS,
+  workerUrl: DEFAULT_WORKER_URL,
   messages: [
     { role: "system", text: "멀티 AI 단톡방에 오신 걸 환영합니다! 질문을 올리면 멤버들이 서로의 말을 읽고 토론합니다." }
   ]
 };
+if (!state || typeof state !== "object") state = { demo: true, keys: { openrouter: "", gemini: "", openai: "" }, members: DEFAULT_MEMBERS, workerUrl: DEFAULT_WORKER_URL, messages: [] };
+state.demo = !!state.demo;
+if (!state.keys || typeof state.keys !== "object") state.keys = { openrouter: "", gemini: "", openai: "" };
+if (typeof state.workerUrl !== "string") state.workerUrl = DEFAULT_WORKER_URL;
+if (!Array.isArray(state.members)) state.members = DEFAULT_MEMBERS;
+if (!Array.isArray(state.messages)) state.messages = [];
+
+let activeJob = loadActiveJob();
+let workerPollTimer = null;
+let workerPollInFlight = false;
+let workerPollToken = 0;
 
 let isGenerating = false;
 let currentRunId = 0;
@@ -812,7 +848,329 @@ function stopGeneration() {
     try { controller.abort(); } catch (e) {}
   }
   clearTypingIndicators();
+  if (workerPollTimer) { clearTimeout(workerPollTimer); workerPollTimer = null; }
+  if (activeJob) {
+    cancelWorkerJob(activeJob);
+    clearActiveJobStorage();
+  }
   setGenerating(false);
+}
+
+/* ===== ☁️ Cloudflare Worker 백그라운드 서버 연동 (선택) ===== */
+function normalizeWorkerUrl(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) {
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s)) s = "https://" + s;
+    else return "";
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    if (u.protocol === "http:" && !/^(localhost|127\.0\.0\.1)$/i.test(u.hostname)) return "";
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  } catch (e) {
+    return "";
+  }
+}
+
+function getWorkerUrl() {
+  return normalizeWorkerUrl(state && state.workerUrl);
+}
+
+function shouldUseWorker() {
+  return !state.demo && !!getWorkerUrl();
+}
+
+function makeJobId() {
+  return "job_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+}
+
+function loadActiveJob() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ACTIVE_JOB_KEY) || "null");
+    if (!raw || typeof raw !== "object") return null;
+    if (!raw.jobId || !raw.workerUrl || !Array.isArray(raw.members)) return null;
+    if (!Array.isArray(raw.applied)) raw.applied = [];
+    return raw;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveActiveJob() {
+  try {
+    if (activeJob) localStorage.setItem(ACTIVE_JOB_KEY, JSON.stringify(activeJob));
+    else localStorage.removeItem(ACTIVE_JOB_KEY);
+  } catch (e) {}
+}
+
+function clearActiveJobStorage() {
+  activeJob = null;
+  saveActiveJob();
+}
+
+function setWorkerStatus(text, ok) {
+  const el = document.getElementById("worker-status");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove("ok", "err");
+  if (ok === true) el.classList.add("ok");
+  else if (ok === false) el.classList.add("err");
+}
+
+function cancelWorkerJob(job) {
+  if (!job || !job.workerUrl || !job.jobId) return;
+  try {
+    fetch(`${job.workerUrl}/api/jobs/${encodeURIComponent(job.jobId)}/cancel`, { method: "POST", keepalive: true }).catch(() => {});
+  } catch (e) {}
+}
+
+function syncWorkerTyping() {
+  chatBox.querySelectorAll(".typing.worker-typing").forEach(el => el.remove());
+  if (!activeJob) return;
+  const applied = Array.isArray(activeJob.applied) ? activeJob.applied : [];
+  (activeJob.members || []).forEach((m, i) => {
+    if (applied.indexOf(i) !== -1) return;
+    const div = document.createElement("div");
+    div.className = "typing worker-typing";
+    div.textContent = `${m.emoji || "🤖"} ${m.name} 입력 중... (☁️ 백그라운드)`;
+    chatBox.appendChild(div);
+  });
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function isWorkerJobTerminal(status) {
+  return status === "complete" || status === "errored" || status === "terminated";
+}
+
+function applyWorkerResults(job, results) {
+  if (!Array.isArray(results)) return 0;
+  let added = 0;
+  results.forEach((r, i) => {
+    if (!r || job.applied.indexOf(i) !== -1) return;
+    job.applied.push(i);
+    const member = (job.members && job.members[i]) || { id: "", name: r.name || `AI${i + 1}`, emoji: r.emoji || "🤖", model: r.model || "", provider: "openrouter", prompt: "" };
+    if (r.ok) {
+      state.messages.push({
+        role: "ai",
+        name: r.name || member.name,
+        emoji: r.emoji || member.emoji || "🤖",
+        model: r.model || member.model || "",
+        text: r.text || "(응답 없음)"
+      });
+      if (r.usage) recordTokenUsage(r.provider || member.provider || "openrouter", r.usage);
+    } else {
+      state.messages.push({
+        role: "system",
+        text: `⚠️ ${r.name || member.name} 오류: ${r.error || "알 수 없는 오류"}`,
+        retryId: makeRetryId(),
+        retry: {
+          memberId: member.id,
+          memberName: r.name || member.name,
+          memberEmoji: r.emoji || member.emoji,
+          instruction: job.instruction || "",
+          attachments: [],
+          member: snapshotMember(member)
+        }
+      });
+    }
+    added++;
+  });
+  if (added > 0) {
+    saveState();
+    renderMessages();
+    syncWorkerTyping();
+  }
+  return added;
+}
+
+function finishWorkerUi(runId) {
+  if (workerPollTimer) { clearTimeout(workerPollTimer); workerPollTimer = null; }
+  clearTypingIndicators();
+  if (runId !== currentRunId) return;
+  setGenerating(false);
+  refreshCreditsSilently();
+}
+
+function scheduleWorkerPoll(runId, delay) {
+  if (workerPollTimer) clearTimeout(workerPollTimer);
+  workerPollTimer = setTimeout(() => { workerPollJob(runId); }, Math.max(0, delay || 0));
+}
+
+async function workerPollJob(runId) {
+  workerPollTimer = null;
+  if (runId !== currentRunId) return;
+  const job = activeJob;
+  if (!job) return;
+  if (workerPollInFlight) {
+    scheduleWorkerPoll(runId, 1000);
+    return;
+  }
+  workerPollInFlight = true;
+  const token = ++workerPollToken;
+  let httpStatus = 0;
+  let data = null;
+  let networkError = null;
+  try {
+    const res = await fetch(`${job.workerUrl}/api/jobs/${encodeURIComponent(job.jobId)}`, { method: "GET", cache: "no-store" });
+    httpStatus = res.status;
+    try { data = await res.json(); } catch (e) { data = null; }
+  } catch (e) {
+    networkError = e;
+  }
+  if (token !== workerPollToken) { workerPollInFlight = false; return; }
+  workerPollInFlight = false;
+  if (runId !== currentRunId || !activeJob || activeJob.jobId !== job.jobId) return;
+
+  if (networkError) {
+    job.pollFailures = (job.pollFailures || 0) + 1;
+    scheduleWorkerPoll(runId, Math.min(10000, 2000 + (job.pollFailures - 1) * 2000));
+    return;
+  }
+  if (httpStatus === 404) {
+    clearActiveJobStorage();
+    finishWorkerUi(runId);
+    pushSystemMessage("⚠️ 서버에서 작업을 찾을 수 없습니다. (보관 시간이 지났거나 서버가 초기화됨)");
+    return;
+  }
+  if (!data || data.ok !== true) {
+    job.pollFailures = (job.pollFailures || 0) + 1;
+    scheduleWorkerPoll(runId, Math.min(10000, 2000 + (job.pollFailures - 1) * 2000));
+    return;
+  }
+  job.pollFailures = 0;
+  applyWorkerResults(job, data.results || []);
+  saveActiveJob();
+
+  if (isWorkerJobTerminal(data.status)) {
+    const status = data.status;
+    const errMsg = data.error || "";
+    clearActiveJobStorage();
+    finishWorkerUi(runId);
+    if (status === "errored") {
+      pushSystemMessage(`⚠️ 백그라운드 작업 오류${errMsg ? ": " + errMsg : ""}`);
+    } else if (status === "terminated") {
+      pushSystemMessage("⏹ 백그라운드 작업이 중단되었습니다.");
+    }
+    return;
+  }
+  syncWorkerTyping();
+  scheduleWorkerPoll(runId, 2000);
+}
+
+function startWorkerJob(targets, userText, attachments) {
+  const workerUrl = getWorkerUrl();
+  if (!workerUrl) {
+    runRound(targets, userText, attachments);
+    return;
+  }
+  if (isGenerating) stopGeneration();
+  const myRunId = ++currentRunId;
+  setGenerating(true);
+  const jobId = makeJobId();
+  const members = targets.map(snapshotMember);
+  const job = {
+    jobId,
+    workerUrl,
+    startedAt: Date.now(),
+    total: members.length,
+    members,
+    memberNames: members.map(m => m.name),
+    instruction: userText,
+    applied: [],
+    pollFailures: 0
+  };
+  activeJob = job;
+  saveActiveJob();
+  renderMessages();
+  syncWorkerTyping();
+
+  const payload = {
+    jobId,
+    members,
+    history: getHistoryText(),
+    userMessage: userText,
+    userAttachments: Array.isArray(attachments) ? attachments : [],
+    apiKeys: {
+      openrouter: (state.keys && state.keys.openrouter ? state.keys.openrouter : "").trim(),
+      gemini: (state.keys && state.keys.gemini ? state.keys.gemini : "").trim(),
+      openai: (state.keys && state.keys.openai ? state.keys.openai : "").trim()
+    },
+    excelGuide: FILE_EXCEL_GUIDE
+  };
+
+  fetch(`${workerUrl}/api/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }).then(async res => {
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    return { res, data };
+  }).then(({ res, data }) => {
+    if (myRunId !== currentRunId || !activeJob || activeJob.jobId !== jobId) return;
+    if (!res.ok || !data || data.ok !== true) {
+      throw new Error((data && data.error) || `서버 오류 (HTTP ${res.status})`);
+    }
+    scheduleWorkerPoll(myRunId, 1000);
+  }).catch(err => {
+    if (myRunId !== currentRunId || !activeJob || activeJob.jobId !== jobId) return;
+    const msg = err && err.message ? err.message : "네트워크 오류";
+    const failed = members.map((m, i) => ({ index: i, name: m.name, emoji: m.emoji, model: m.model, ok: false, error: msg }));
+    applyWorkerResults(job, failed);
+    clearActiveJobStorage();
+    finishWorkerUi(myRunId);
+  });
+}
+
+function startDispatch(targets, userText, attachments) {
+  if (shouldUseWorker()) startWorkerJob(targets, userText, attachments);
+  else runRound(targets, userText, attachments);
+}
+
+function resumeActiveJob() {
+  const job = activeJob;
+  if (!job) return;
+  if (!job.workerUrl || !job.jobId) {
+    clearActiveJobStorage();
+    return;
+  }
+  const runId = ++currentRunId;
+  setGenerating(true);
+  renderMessages();
+  syncWorkerTyping();
+  scheduleWorkerPoll(runId, 0);
+}
+
+async function testWorkerConnection() {
+  const raw = document.getElementById("worker-url") ? document.getElementById("worker-url").value : "";
+  const url = normalizeWorkerUrl(raw);
+  if (!url) {
+    setWorkerStatus("❌ URL 형식이 올바르지 않습니다. https://...workers.dev 형태로 입력해 주세요.", false);
+    return;
+  }
+  setWorkerStatus("⏳ 연결 확인 중...", null);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const res = await fetch(`${url}/api/health`, { method: "GET", cache: "no-store", signal: controller.signal });
+    clearTimeout(timer);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (res.ok && data && data.ok === true && data.service === "multi-ai-chat-worker") {
+      if (data.workflows === false) {
+        setWorkerStatus("⚠️ 서버 연결은 되었지만 Workflows 바인딩이 없습니다. 배포 설정을 확인해 주세요.", false);
+      } else {
+        setWorkerStatus("✅ 연결 성공! ‘설정 저장하기’를 누르면 이 서버가 백그라운드 실행에 사용됩니다.", true);
+      }
+    } else {
+      setWorkerStatus(`❌ 연결 실패: 예상과 다른 응답입니다. (HTTP ${res.status})`, false);
+    }
+  } catch (e) {
+    const msg = e && e.name === "AbortError" ? "시간 초과(12초)" : (e && e.message ? e.message : "네트워크 오류");
+    setWorkerStatus(`❌ 연결 실패: ${msg}`, false);
+  }
 }
 
 function estimateUtf8Bytes(str) {
@@ -1318,6 +1676,7 @@ function updateHeaderStatus() {
       text = `실시간 연결 · 오늘 ${formatUsd(creditsCache.keyInfo.usage_daily, 2)}`;
     }
   }
+  if (getWorkerUrl()) text += " · ☁️ 백그라운드";
   statusText.textContent = text;
 }
 
@@ -1472,8 +1831,10 @@ function renderQuickBar() {
   const roundBtn = document.createElement("button");
   roundBtn.className = "chip round";
   roundBtn.textContent = "🔄 한 바퀴 더 토론";
-  roundBtn.onclick = () =>
-    runRound(state.members, "방금 나눈 대화를 바탕으로 서로의 의견에 대해 한 바퀴 더 토론해 줘.");
+  roundBtn.onclick = () => {
+    if (isGenerating) stopGeneration();
+    startDispatch(state.members, "방금 나눈 대화를 바탕으로 서로의 의견에 대해 한 바퀴 더 토론해 줘.", []);
+  };
   quickBar.appendChild(roundBtn);
 
   const csvChip = document.createElement("button");
@@ -2621,7 +2982,7 @@ function handleSend() {
 
   const mentioned = state.members.filter(m => finalText.includes(`@${m.name}`));
   const targets = mentioned.length > 0 ? mentioned : state.members;
-  runRound(targets, finalText, attachments);
+  startDispatch(targets, finalText, attachments);
 }
 
 sendBtn.onclick = handleSend;
@@ -2652,12 +3013,19 @@ document.addEventListener("keydown", e => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && isGenerating) {
-    if (screenWakeLock && screenWakeLock.released) {
-      screenWakeLock = null;
-      updateWakeLockIndicator();
+  if (document.visibilityState === "visible") {
+    if (activeJob && !workerPollInFlight) {
+      const runId = currentRunId;
+      if (workerPollTimer) { clearTimeout(workerPollTimer); workerPollTimer = null; }
+      workerPollJob(runId);
     }
-    requestWakeLock();
+    if (isGenerating) {
+      if (screenWakeLock && screenWakeLock.released) {
+        screenWakeLock = null;
+        updateWakeLockIndicator();
+      }
+      requestWakeLock();
+    }
   }
 });
 
@@ -2751,6 +3119,9 @@ function openSettings(scrollToUsage) {
   document.getElementById("openrouter-key").value = state.keys.openrouter || "";
   document.getElementById("gemini-key").value = state.keys.gemini || "";
   document.getElementById("openai-key").value = state.keys.openai || "";
+  const workerUrlEl = document.getElementById("worker-url");
+  if (workerUrlEl) workerUrlEl.value = state.workerUrl || "";
+  setWorkerStatus(WORKER_HELP_TEXT, null);
   renderCreditsInfo();
   renderUsageInfo();
   renderMemberEditor();
@@ -2769,6 +3140,9 @@ if (headerUsageBtn) headerUsageBtn.onclick = () => openSettings(true);
 document.getElementById("refresh-credits-btn").onclick = () => {
   fetchOpenRouterCredits(true, getModalCreditsContext());
 };
+
+const workerTestBtn = document.getElementById("worker-test-btn");
+if (workerTestBtn) workerTestBtn.onclick = () => testWorkerConnection();
 
 document.getElementById("reset-usage-btn").onclick = () => {
   const dateKey = localDateKey();
@@ -2846,10 +3220,18 @@ document.getElementById("close-modal").onclick = () => modalBackdrop.classList.r
 modalBackdrop.onclick = e => { if (e.target === modalBackdrop) modalBackdrop.classList.remove("open"); };
 
 document.getElementById("save-settings-btn").onclick = () => {
+  const workerUrlEl = document.getElementById("worker-url");
+  const rawWorkerUrl = workerUrlEl ? workerUrlEl.value : "";
+  const normalizedWorkerUrl = normalizeWorkerUrl(rawWorkerUrl);
+  if (rawWorkerUrl.trim() && !normalizedWorkerUrl) {
+    alert("Worker URL 형식이 올바르지 않습니다.\n예: https://multi-ai-chat-worker.내계정.workers.dev");
+    return;
+  }
   state.demo = document.getElementById("demo-toggle").checked;
   state.keys.openrouter = document.getElementById("openrouter-key").value.trim();
   state.keys.gemini = document.getElementById("gemini-key").value.trim();
   state.keys.openai = document.getElementById("openai-key").value.trim();
+  state.workerUrl = normalizedWorkerUrl;
   creditsCache = null;
   saveState();
   renderHeader();
@@ -3367,6 +3749,7 @@ renderHeader();
 renderQuickBar();
 renderMessages();
 refreshCreditsSilently();
+if (activeJob) resumeActiveJob();
 </script>
 </body>
 </html>
